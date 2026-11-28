@@ -6,6 +6,7 @@ info:
     API для создания тренировки технического интервью.
 
     Теоретические вопросы с вариантами a–d генерирует Yandex AI Studio.
+    Если в запросе есть темы направлений, вопросы составляются по ним.
     Микро-задачи с кодом пока берутся из встроенного набора. Количество
     вопросов, задач, подсказок и попыток берётся из запроса.
     Нужна хотя бы одна включённая секция с ненулевым количеством.
@@ -38,6 +39,11 @@ paths:
                 value:
                   topics:
                     - React
+                  focusTopics:
+                    - direction: React
+                      topics:
+                        - Хуки
+                        - useEffect
                   vacancy: React, TypeScript, REST API
                   level: middle
                   responseFormat: text
@@ -205,7 +211,7 @@ components:
       properties:
         topics:
           type: array
-          description: От одной до трёх тем интервью.
+          description: От одного до трёх направлений интервью.
           minItems: 1
           maxItems: 3
           uniqueItems: true
@@ -214,6 +220,15 @@ components:
             minLength: 1
           example:
             - React
+        focusTopics:
+          type: array
+          description: |
+            Необязательные темы внутри выбранных направлений.
+            Если список пуст или поле опущено, вопросы покрывают направления целиком.
+            direction должен совпадать с одним из topics.
+          maxItems: 3
+          items:
+            $ref: "#/components/schemas/FocusTopicGroup"
         vacancy:
           type: string
           description: Необязательное описание вакансии или ключевые требования.
@@ -233,6 +248,30 @@ components:
           example: text
         trainingConfig:
           $ref: "#/components/schemas/TrainingConfig"
+
+    FocusTopicGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - direction
+        - topics
+      properties:
+        direction:
+          type: string
+          minLength: 1
+          description: Направление из списка topics.
+          example: React
+        topics:
+          type: array
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+          example:
+            - Хуки
+            - useEffect
 
     TrainingConfig:
       type: object

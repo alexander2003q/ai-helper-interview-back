@@ -20,6 +20,7 @@ func TestCreateQuestionnaire(t *testing.T) {
 	router := newTestRouter()
 	body := []byte(`{
       "topics": ["React"],
+      "focusTopics": [{"direction": "React", "topics": ["Хуки", "useEffect"]}],
       "vacancy": "React, TypeScript",
       "level": "middle",
       "responseFormat": "text",

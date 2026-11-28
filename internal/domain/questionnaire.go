@@ -68,8 +68,17 @@ type TrainingConfig struct {
 	AttemptsPerTask int
 }
 
+const maxFocusTopicsPerDirection = 12
+
+// FocusTopicGroup — темы, выбранные внутри одного направления.
+type FocusTopicGroup struct {
+	Direction string
+	Topics    []string
+}
+
 type CreateQuestionnaireInput struct {
 	Topics         []string
+	FocusTopics    []FocusTopicGroup
 	Vacancy        string
 	Level          Level
 	ResponseFormat ResponseFormat
@@ -77,10 +86,11 @@ type CreateQuestionnaireInput struct {
 }
 
 type TheoryGenerationInput struct {
-	Topics  []string
-	Vacancy string
-	Level   Level
-	Count   int
+	Topics      []string
+	FocusTopics []FocusTopicGroup
+	Vacancy     string
+	Level       Level
+	Count       int
 }
 
 type CodeGenerationInput struct {
@@ -108,13 +118,20 @@ func (i CreateQuestionnaireInput) Validate() error {
 		}
 	}
 
+	selectedTopics := make(map[string]struct{}, len(i.Topics))
 	for _, topic := range i.Topics {
-		if strings.TrimSpace(topic) == "" {
+		trimmed := strings.TrimSpace(topic)
+		if trimmed == "" {
 			return &ValidationError{
 				Field:   "topics",
 				Message: "must not contain empty values",
 			}
 		}
+		selectedTopics[trimmed] = struct{}{}
+	}
+
+	if err := validateFocusTopics(i.FocusTopics, selectedTopics); err != nil {
+		return err
 	}
 
 	if !i.Level.IsValid() {
@@ -185,6 +202,66 @@ func (i CreateQuestionnaireInput) Validate() error {
 
 func TrainingRequested(part TrainingPart) bool {
 	return part.Enabled && part.Count > 0
+}
+
+func validateFocusTopics(groups []FocusTopicGroup, selectedTopics map[string]struct{}) error {
+	if len(groups) > len(selectedTopics) {
+		return &ValidationError{
+			Field:   "focusTopics",
+			Message: "must not contain more groups than selected topics",
+		}
+	}
+
+	seenDirections := make(map[string]struct{}, len(groups))
+	for _, group := range groups {
+		direction := strings.TrimSpace(group.Direction)
+		if direction == "" {
+			return &ValidationError{
+				Field:   "focusTopics.direction",
+				Message: "must not be empty",
+			}
+		}
+		if _, ok := selectedTopics[direction]; !ok {
+			return &ValidationError{
+				Field:   "focusTopics.direction",
+				Message: "must be one of the selected topics",
+			}
+		}
+		if _, ok := seenDirections[direction]; ok {
+			return &ValidationError{
+				Field:   "focusTopics.direction",
+				Message: "must not contain duplicates",
+			}
+		}
+		seenDirections[direction] = struct{}{}
+
+		if len(group.Topics) == 0 || len(group.Topics) > maxFocusTopicsPerDirection {
+			return &ValidationError{
+				Field:   "focusTopics.topics",
+				Message: "must contain from 1 to 12 topics",
+			}
+		}
+
+		seenTopics := make(map[string]struct{}, len(group.Topics))
+		for _, topic := range group.Topics {
+			name := strings.TrimSpace(topic)
+			if name == "" {
+				return &ValidationError{
+					Field:   "focusTopics.topics",
+					Message: "must not contain empty values",
+				}
+			}
+			if _, ok := seenTopics[name]; ok {
+				return &ValidationError{
+					Field:   "focusTopics.topics",
+					Message: "must not contain duplicates",
+				}
+			}
+			seenTopics[name] = struct{}{}
+		}
+	}
+
+	return nil
 }
 
 type Answer struct {

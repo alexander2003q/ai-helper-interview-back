@@ -23,17 +23,32 @@ type trainingConfigRequest struct {
 	AttemptsPerTask int                 `json:"attemptsPerTask"`
 }
 
+type focusTopicGroupRequest struct {
+	Direction string   `json:"direction"`
+	Topics    []string `json:"topics"`
+}
+
 type createQuestionnaireRequest struct {
-	Topics         []string              `json:"topics"`
-	Vacancy        string                `json:"vacancy"`
-	Level          domain.Level          `json:"level"`
-	ResponseFormat domain.ResponseFormat `json:"responseFormat"`
-	TrainingConfig trainingConfigRequest `json:"trainingConfig"`
+	Topics         []string                 `json:"topics"`
+	FocusTopics    []focusTopicGroupRequest `json:"focusTopics"`
+	Vacancy        string                   `json:"vacancy"`
+	Level          domain.Level             `json:"level"`
+	ResponseFormat domain.ResponseFormat    `json:"responseFormat"`
+	TrainingConfig trainingConfigRequest    `json:"trainingConfig"`
 }
 
 func (r createQuestionnaireRequest) toDomain() domain.CreateQuestionnaireInput {
+	focusTopics := make([]domain.FocusTopicGroup, 0, len(r.FocusTopics))
+	for _, group := range r.FocusTopics {
+		focusTopics = append(focusTopics, domain.FocusTopicGroup{
+			Direction: group.Direction,
+			Topics:    group.Topics,
+		})
+	}
+
 	return domain.CreateQuestionnaireInput{
 		Topics:         r.Topics,
+		FocusTopics:    focusTopics,
 		Vacancy:        r.Vacancy,
 		Level:          r.Level,
 		ResponseFormat: r.ResponseFormat,

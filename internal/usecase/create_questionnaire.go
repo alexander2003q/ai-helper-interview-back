@@ -39,8 +39,9 @@ func (uc *CreateQuestionnaire) Execute(
 	for _, topic := range input.Topics {
 		topics = append(topics, strings.TrimSpace(topic))
 	}
+	focusTopics := normalizeFocusTopics(input.FocusTopics)
 
-	questions, err := uc.generateQuestions(ctx, input, topics)
+	questions, err := uc.generateQuestions(ctx, input, topics, focusTopics)
 	if err != nil {
 		return domain.Questionnaire{}, err
 	}
@@ -74,16 +75,18 @@ func (uc *CreateQuestionnaire) generateQuestions(
 	ctx context.Context,
 	input domain.CreateQuestionnaireInput,
 	topics []string,
+	focusTopics []domain.FocusTopicGroup,
 ) ([]domain.Question, error) {
 	if !domain.TrainingRequested(input.Config.Theory) {
 		return []domain.Question{}, nil
 	}
 
 	questions, err := uc.questions.Generate(ctx, domain.TheoryGenerationInput{
-		Topics:  topics,
-		Vacancy: strings.TrimSpace(input.Vacancy),
-		Level:   input.Level,
-		Count:   input.Config.Theory.Count,
+		Topics:      topics,
+		FocusTopics: focusTopics,
+		Vacancy:     strings.TrimSpace(input.Vacancy),
+		Level:       input.Level,
+		Count:       input.Config.Theory.Count,
 	})
 	if err != nil {
 		return nil, err
@@ -134,6 +137,26 @@ func (uc *CreateQuestionnaire) generateCodeTasks(
 	}
 
 	return codeTasks, nil
+}
+
+func normalizeFocusTopics(groups []domain.FocusTopicGroup) []domain.FocusTopicGroup {
+	if len(groups) == 0 {
+		return nil
+	}
+
+	normalized := make([]domain.FocusTopicGroup, 0, len(groups))
+	for _, group := range groups {
+		topics := make([]string, 0, len(group.Topics))
+		for _, topic := range group.Topics {
+			topics = append(topics, strings.TrimSpace(topic))
+		}
+		normalized = append(normalized, domain.FocusTopicGroup{
+			Direction: strings.TrimSpace(group.Direction),
+			Topics:    topics,
+		})
+	}
+
+	return normalized
 }
 
 func assignTaskIDs(questions []domain.Question, codeTasks []domain.CodeTask) {

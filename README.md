@@ -55,13 +55,14 @@ docker compose -f backend/docker-compose.yml down
 
 ### `POST /api/v1/questionnaires`
 
-Принимает настройки с первой страницы и возвращает тренировку. Количество вопросов берётся из `trainingConfig.theory`, количество задач — из `trainingConfig.code`. Вопросы с вариантами a–d генерирует Yandex AI Studio. Задачи с кодом пока берутся из встроенного набора. Число подсказок у задачи равно `hints.perTask`, а `attemptsPerTask` возвращается вместе с опросником. Хотя бы одна из секций должна быть включена и иметь count больше нуля.
+Принимает настройки с первой страницы и возвращает тренировку. Количество вопросов берётся из `trainingConfig.theory`, количество задач — из `trainingConfig.code`. Вопросы с вариантами a–d генерирует Yandex AI Studio. Если передан `focusTopics`, вопросы составляются только по этим темам выбранных направлений. Задачи с кодом пока берутся из встроенного набора. Число подсказок у задачи равно `hints.perTask`, а `attemptsPerTask` возвращается вместе с опросником. Хотя бы одна из секций должна быть включена и иметь count больше нуля.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/questionnaires \
   -H 'Content-Type: application/json' \
   -d '{
     "topics": ["React"],
+    "focusTopics": [{"direction": "React", "topics": ["Хуки", "useEffect"]}],
     "vacancy": "React, TypeScript, REST API",
     "level": "middle",
     "responseFormat": "text",

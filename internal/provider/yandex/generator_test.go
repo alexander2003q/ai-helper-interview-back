@@ -68,7 +68,11 @@ func TestGenerateQuestions(t *testing.T) {
 
 		foundTopic := false
 		for _, message := range request.Messages {
-			if message.Role == "user" && strings.Contains(message.Content, "React") && strings.Contains(message.Content, "Middle") {
+			if message.Role == "user" &&
+				strings.Contains(message.Content, "React") &&
+				strings.Contains(message.Content, "Middle") &&
+				strings.Contains(message.Content, "Хуки") &&
+				strings.Contains(message.Content, "useEffect") {
 				foundTopic = true
 			}
 		}
@@ -176,10 +180,44 @@ func newTestGenerator(baseURL string) *TheoryQuestionGenerator {
 
 func testInput(count int) domain.TheoryGenerationInput {
 	return domain.TheoryGenerationInput{
-		Topics:  []string{"React"},
+		Topics: []string{"React"},
+		FocusTopics: []domain.FocusTopicGroup{{
+			Direction: "React",
+			Topics:    []string{"Хуки", "useEffect"},
+		}},
 		Vacancy: "TypeScript",
 		Level:   domain.LevelMiddle,
 		Count:   count,
+	}
+}
+
+func TestUserPromptKeepsDirectionsWithoutFocusTopics(t *testing.T) {
+	t.Parallel()
+
+	prompt := userPrompt(domain.TheoryGenerationInput{
+		Topics: []string{"React", "JavaScript"},
+		FocusTopics: []domain.FocusTopicGroup{{
+			Direction: "React",
+			Topics:    []string{"Хуки"},
+		}},
+		Level: domain.LevelMiddle,
+		Count: 4,
+	})
+	if !strings.Contains(prompt, "Хуки") || !strings.Contains(prompt, "JavaScript") || !strings.Contains(prompt, "покрой их целиком") {
+		t.Fatalf("prompt drops a direction without focus topics: %s", prompt)
+	}
+}
+
+func TestUserPromptWithoutFocusTopics(t *testing.T) {
+	t.Parallel()
+
+	prompt := userPrompt(domain.TheoryGenerationInput{
+		Topics: []string{"React"},
+		Level:  domain.LevelJunior,
+		Count:  1,
+	})
+	if !strings.Contains(prompt, "Темы направлений не выбраны") {
+		t.Fatalf("prompt does not describe an empty focus selection: %s", prompt)
 	}
 }
 

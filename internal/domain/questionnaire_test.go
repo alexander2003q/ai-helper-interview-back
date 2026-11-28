@@ -54,6 +54,26 @@ func TestCreateQuestionnaireInputValidate(t *testing.T) {
 			},
 			wantField: "trainingConfig.code.count",
 		},
+		{
+			name: "focus direction must be selected",
+			mutate: func(input *domain.CreateQuestionnaireInput) {
+				input.FocusTopics = []domain.FocusTopicGroup{{
+					Direction: "Vue",
+					Topics:    []string{"Реактивность"},
+				}}
+			},
+			wantField: "focusTopics.direction",
+		},
+		{
+			name: "focus topic must not be empty",
+			mutate: func(input *domain.CreateQuestionnaireInput) {
+				input.FocusTopics = []domain.FocusTopicGroup{{
+					Direction: "React",
+					Topics:    []string{" "},
+				}}
+			},
+			wantField: "focusTopics.topics",
+		},
 	}
 
 	for _, test := range tests {
@@ -86,5 +106,14 @@ func TestCreateQuestionnaireInputValidate(t *testing.T) {
 	codeOnly.Config.Code = domain.TrainingPart{Enabled: true, Count: 1}
 	if err := codeOnly.Validate(); err != nil {
 		t.Fatalf("code-only input returned error: %v", err)
+	}
+
+	withFocus := validInput
+	withFocus.FocusTopics = []domain.FocusTopicGroup{{
+		Direction: "React",
+		Topics:    []string{"Хуки", "useEffect"},
+	}}
+	if err := withFocus.Validate(); err != nil {
+		t.Fatalf("input with focus topics returned error: %v", err)
 	}
 }
