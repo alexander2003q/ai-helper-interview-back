@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"ai-helper-interview/backend/internal/domain"
@@ -17,15 +18,18 @@ const maxRequestBodySize = 1 << 20
 
 type QuestionnaireHandler struct {
 	createQuestionnaire *usecase.CreateQuestionnaire
+	checkCodeAttempt    *usecase.CheckCodeAttempt
 	logger              *slog.Logger
 }
 
 func NewQuestionnaireHandler(
 	createQuestionnaire *usecase.CreateQuestionnaire,
+	checkCodeAttempt *usecase.CheckCodeAttempt,
 	logger *slog.Logger,
 ) *QuestionnaireHandler {
 	return &QuestionnaireHandler{
 		createQuestionnaire: createQuestionnaire,
+		checkCodeAttempt:    checkCodeAttempt,
 		logger:              logger,
 	}
 }
@@ -98,4 +102,81 @@ func (h *QuestionnaireHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, toQuestionnaireResponse(questionnaire))
+}
+
+func (h *QuestionnaireHandler) CheckCode(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		writeError(
+			w,
+			http.StatusUnsupportedMediaType,
+			"unsupported_media_type",
+			"Content-Type must be application/json",
+			"",
+		)
+		return
+	}
+
+	taskID, err := strconv.Atoi(r.PathValue("taskID"))
+	if err != nil || taskID < 1 {
+		writeError(w, http.StatusNotFound, "not_found", "code task not found", "")
+		return
+	}
+
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
+
+	var request checkCodeRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body contains invalid JSON", "")
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body must contain one JSON object", "")
+		return
+	}
+
+	attempt, err := h.checkCodeAttempt.Execute(r.Context(), usecase.CheckCodeInput{
+		QuestionnaireID: r.PathValue("questionnaireID"),
+		TaskID:          taskID,
+		Code:            request.Code,
+	})
+	if err != nil {
+		h.writeCheckError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, toCodeAttemptResponse(attempt))
+}
+
+func (h *QuestionnaireHandler) writeCheckError(w http.ResponseWriter, err error) {
+	var validationError *domain.ValidationError
+	if errors.As(err, &validationError) {
+		writeError(
+			w,
+			http.StatusUnprocessableEntity,
+			"validation_error",
+			validationError.Message,
+			validationError.Field,
+		)
+		return
+	}
+
+	if errors.Is(err, domain.ErrSessionNotFound) || errors.Is(err, domain.ErrTaskNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "code task not found", "")
+		return
+	}
+	if errors.Is(err, domain.ErrAttemptsExhausted) {
+		writeError(w, http.StatusConflict, "attempts_exhausted", "attempts are exhausted", "")
+		return
+	}
+	if errors.Is(err, ports.ErrCodeExecution) {
+		h.logger.Error("code execution failed", "error", err)
+		writeError(w, http.StatusBadGateway, "code_execution_failed", "could not run code", "")
+		return
+	}
+
+	h.logger.Error("check code failed", "error", err)
+	writeError(w, http.StatusInternalServerError, "internal_error", "internal server error", "")
 }

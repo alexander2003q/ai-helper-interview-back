@@ -13,6 +13,7 @@ import (
 	"ai-helper-interview/backend/internal/config"
 	"ai-helper-interview/backend/internal/delivery/httpapi"
 	"ai-helper-interview/backend/internal/provider/memory"
+	"ai-helper-interview/backend/internal/provider/piston"
 	"ai-helper-interview/backend/internal/provider/yandex"
 	"ai-helper-interview/backend/internal/usecase"
 )
@@ -27,8 +28,13 @@ func main() {
 
 	questions := yandex.NewTheoryQuestionGenerator(cfg.Yandex)
 	codeTasks := memory.NewCodeTaskGenerator()
-	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks)
-	handler := httpapi.NewQuestionnaireHandler(createQuestionnaire, logger)
+	sessions := memory.NewSessionStore()
+	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks, sessions)
+	checkCode := usecase.NewCheckCodeAttempt(
+		sessions,
+		piston.NewExecutor(piston.NewClient(cfg.Piston.BaseURL, cfg.Piston.Timeout)),
+	)
+	handler := httpapi.NewQuestionnaireHandler(createQuestionnaire, checkCode, logger)
 	router := httpapi.NewRouter(handler, cfg.AllowedOrigins, logger)
 
 	server := &http.Server{

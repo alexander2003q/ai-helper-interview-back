@@ -285,8 +285,10 @@ type CodeExample struct {
 }
 
 type CodeTest struct {
-	ID    string
-	Title string
+	ID       string
+	Title    string
+	Input    string
+	Expected string
 }
 
 type CodeSolution struct {
@@ -295,17 +297,18 @@ type CodeSolution struct {
 }
 
 type CodeTask struct {
-	ID          int
-	Type        string
-	Title       string
-	Description string
-	Language    string
-	FileName    string
-	StarterCode string
-	Examples    []CodeExample
-	Tests       []CodeTest
-	Hints       []string
-	Solution    CodeSolution
+	ID            int
+	Type          string
+	Title         string
+	Description   string
+	Language      string
+	EntryFunction string
+	FileName      string
+	StarterCode   string
+	Examples      []CodeExample
+	Tests         []CodeTest
+	Hints         []string
+	Solution      CodeSolution
 }
 
 type Questionnaire struct {

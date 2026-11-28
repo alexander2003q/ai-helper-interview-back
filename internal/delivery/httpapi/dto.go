@@ -113,7 +113,25 @@ type codeTaskResponse struct {
 	Examples    []codeExampleResponse `json:"examples"`
 	Tests       []codeTestResponse    `json:"tests"`
 	Hints       []string              `json:"hints"`
-	Solution    codeSolutionResponse  `json:"solution"`
+}
+
+type checkCodeRequest struct {
+	Code string `json:"code"`
+}
+
+type codeTestResultResponse struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Passed  bool   `json:"passed"`
+	Message string `json:"message,omitempty"`
+}
+
+type codeAttemptResponse struct {
+	Passed       bool                     `json:"passed"`
+	Attempt      int                      `json:"attempt"`
+	AttemptsLeft int                      `json:"attemptsLeft"`
+	Results      []codeTestResultResponse `json:"results"`
+	Solution     *codeSolutionResponse    `json:"solution,omitempty"`
 }
 
 type taskResponse struct {
@@ -201,10 +219,6 @@ func toQuestionnaireResponse(questionnaire domain.Questionnaire) questionnaireRe
 				Examples:    examples,
 				Tests:       tests,
 				Hints:       hints,
-				Solution: codeSolutionResponse{
-					Code:        task.Solution.Code,
-					Explanation: task.Solution.Explanation,
-				},
 			},
 		})
 	}
@@ -223,4 +237,31 @@ func toQuestionnaireResponse(questionnaire domain.Questionnaire) questionnaireRe
 		},
 		Tasks: tasks,
 	}
+}
+
+func toCodeAttemptResponse(attempt domain.CodeAttempt) codeAttemptResponse {
+	results := make([]codeTestResultResponse, 0, len(attempt.Results))
+	for _, result := range attempt.Results {
+		results = append(results, codeTestResultResponse{
+			ID:      result.ID,
+			Title:   result.Title,
+			Passed:  result.Passed,
+			Message: result.Message,
+		})
+	}
+
+	response := codeAttemptResponse{
+		Passed:       attempt.Passed,
+		Attempt:      attempt.Attempt,
+		AttemptsLeft: attempt.AttemptsLeft,
+		Results:      results,
+	}
+	if attempt.Solution != nil {
+		response.Solution = &codeSolutionResponse{
+			Code:        attempt.Solution.Code,
+			Explanation: attempt.Solution.Explanation,
+		}
+	}
+
+	return response
 }

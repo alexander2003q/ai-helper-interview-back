@@ -36,6 +36,9 @@ func TestLoadYandexConfig(t *testing.T) {
 	if cfg.WriteTimeout != 120*time.Second {
 		t.Fatalf("unexpected write timeout %s", cfg.WriteTimeout)
 	}
+	if cfg.Piston.BaseURL != "http://localhost:2000" || cfg.Piston.Timeout != 20*time.Second {
+		t.Fatalf("unexpected piston config: %+v", cfg.Piston)
+	}
 }
 
 func TestLoadYandexModelVersion(t *testing.T) {

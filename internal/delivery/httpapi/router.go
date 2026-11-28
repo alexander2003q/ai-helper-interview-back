@@ -13,7 +13,11 @@ func NewRouter(
 	logger *slog.Logger,
 ) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/questionnaires", handler.Create)
+	mux.HandleFunc("POST /api/v1/questionnaires", handler.Create)
+	mux.HandleFunc(
+		"POST /api/v1/questionnaires/{questionnaireID}/tasks/{taskID}/attempts",
+		handler.CheckCode,
+	)
 
 	return recoveryMiddleware(
 		logger,

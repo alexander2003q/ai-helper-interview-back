@@ -55,7 +55,19 @@ docker compose -f backend/docker-compose.yml down
 
 ### `POST /api/v1/questionnaires`
 
-Принимает настройки с первой страницы и возвращает тренировку. Количество вопросов берётся из `trainingConfig.theory`, количество задач — из `trainingConfig.code`. Вопросы с вариантами a–d генерирует Yandex AI Studio. Если передан `focusTopics`, вопросы составляются только по этим темам выбранных направлений. Задачи с кодом пока берутся из встроенного набора. Число подсказок у задачи равно `hints.perTask`, а `attemptsPerTask` возвращается вместе с опросником. Хотя бы одна из секций должна быть включена и иметь count больше нуля.
+Принимает настройки с первой страницы и возвращает тренировку. Количество вопросов берётся из `trainingConfig.theory`, количество задач — из `trainingConfig.code`. Вопросы с вариантами a–d генерирует Yandex AI Studio. Если передан `focusTopics`, вопросы составляются только по этим темам выбранных направлений. Задачи с кодом берутся из встроенного набора: у каждой есть скрытые тесты и эталон, которые не попадают в ответ создания. Число подсказок у задачи равно `hints.perTask`, а `attemptsPerTask` возвращается вместе с опросником. Хотя бы одна из секций должна быть включена и иметь count больше нуля.
+
+Проверка решения: `POST /api/v1/questionnaires/{id}/tasks/{taskId}/attempts` с телом `{ "code": "..." }`. API собирает программу и запускает её в [Piston](https://github.com/engineer-man/piston). Сейчас подключены адаптеры JavaScript и Python; моковые задачи написаны на JavaScript. Эталон возвращается, когда все тесты пройдены или попытки закончились.
+
+Piston собирается из исходников (`piston.Dockerfile`): опубликованный образ `ghcr.io/engineer-man/piston` сейчас содержит пустые файлы API. Сервис требует privileged-режим и cgroup v2. После первого запуска установите рантайм Node, иначе проверка ответит `502`:
+
+```bash
+curl -X POST http://localhost:2000/api/v2/packages \
+  -H 'Content-Type: application/json' \
+  -d '{"language":"node","version":"20.11.1"}'
+```
+
+Пакет называется `node`, а в запросе выполнения язык — `javascript`. Python ставится так же пакетом `python`, если понадобится адаптер из `internal/provider/piston`.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/questionnaires \

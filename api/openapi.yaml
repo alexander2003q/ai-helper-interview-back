@@ -7,7 +7,8 @@ info:
 
     Теоретические вопросы с вариантами a–d генерирует Yandex AI Studio.
     Если в запросе есть темы направлений, вопросы составляются по ним.
-    Микро-задачи с кодом пока берутся из встроенного набора. Количество
+    Микро-задачи с кодом берутся из встроенного набора, а решение
+    проверяется отдельным запросом через Piston. Количество
     вопросов, задач, подсказок и попыток берётся из запроса.
     Нужна хотя бы одна включённая секция с ненулевым количеством.
 servers:
@@ -197,6 +198,66 @@ paths:
                 error:
                   code: internal_error
                   message: internal server error
+
+  /api/v1/questionnaires/{questionnaireID}/tasks/{taskID}/attempts:
+    post:
+      tags:
+        - Questionnaires
+      summary: Проверить решение задачи с кодом
+      description: |
+        Запускает код кандидата на скрытых тестах моковой задачи.
+        Эталонное решение возвращается, когда все тесты пройдены
+        или попытки закончились.
+      operationId: checkCodeAttempt
+      parameters:
+        - name: questionnaireID
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: taskID
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckCodeRequest"
+      responses:
+        "200":
+          description: Результат прогона
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeAttempt"
+        "404":
+          description: Сессия или задача не найдены
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Попытки закончились
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Пустой код
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Среда выполнения недоступна
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
 components:
   schemas:
@@ -456,7 +517,6 @@ components:
         - examples
         - tests
         - hints
-        - solution
       properties:
         kind:
           type: string
@@ -509,6 +569,51 @@ components:
           type: array
           items:
             type: string
+
+    CheckCodeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32000
+
+    CodeAttempt:
+      type: object
+      required:
+        - passed
+        - attempt
+        - attemptsLeft
+        - results
+      properties:
+        passed:
+          type: boolean
+        attempt:
+          type: integer
+          minimum: 1
+        attemptsLeft:
+          type: integer
+          minimum: 0
+        results:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - title
+              - passed
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              passed:
+                type: boolean
+              message:
+                type: string
         solution:
           type: object
           required:

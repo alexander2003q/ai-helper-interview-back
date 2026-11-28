@@ -9,8 +9,29 @@ services:
     environment:
       SERVER_ADDR: ":8080"
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:8081}"
+      PISTON_BASE_URL: http://piston:2000
     ports:
       - "${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      - piston
+    restart: unless-stopped
+
+  piston:
+    build:
+      context: .
+      dockerfile: piston.Dockerfile
+    image: ai-helper-piston:local
+    privileged: true
+    environment:
+      PISTON_RUN_TIMEOUT: "10000"
+      PISTON_RUN_CPU_TIME: "10000"
+      PISTON_COMPILE_TIMEOUT: "10000"
+      PISTON_COMPILE_CPU_TIME: "10000"
+      PISTON_OUTPUT_MAX_SIZE: "102400"
+    volumes:
+      - piston-data:/piston
+    ports:
+      - "${PISTON_PORT:-2000}:2000"
     restart: unless-stopped
 
   swagger:
@@ -27,3 +48,6 @@ services:
     depends_on:
       - api
     restart: unless-stopped
+
+volumes:
+  piston-data:

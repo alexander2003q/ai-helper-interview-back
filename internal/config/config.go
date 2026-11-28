@@ -17,6 +17,12 @@ type Config struct {
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
 	Yandex            YandexConfig
+	Piston            PistonConfig
+}
+
+type PistonConfig struct {
+	BaseURL string
+	Timeout time.Duration
 }
 
 type YandexConfig struct {
@@ -54,7 +60,26 @@ func Load() (Config, error) {
 		IdleTimeout:       60 * time.Second,
 		ShutdownTimeout:   10 * time.Second,
 		Yandex:            yandex,
+		Piston:            loadPiston(),
 	}, nil
+}
+
+func loadPiston() PistonConfig {
+	timeout := 20 * time.Second
+	if rawTimeout := strings.TrimSpace(os.Getenv("PISTON_TIMEOUT")); rawTimeout != "" {
+		parsedTimeout, err := time.ParseDuration(rawTimeout)
+		if err == nil && parsedTimeout > 0 {
+			timeout = parsedTimeout
+		}
+	}
+
+	return PistonConfig{
+		BaseURL: strings.TrimRight(strings.TrimSpace(getEnv(
+			"PISTON_BASE_URL",
+			"http://localhost:2000",
+		)), "/"),
+		Timeout: timeout,
+	}
 }
 
 func loadYandex() (YandexConfig, error) {

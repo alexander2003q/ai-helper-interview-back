@@ -47,20 +47,21 @@ func takeHints(hints []string, count int) []string {
 func mockCodeTasks() []domain.CodeTask {
 	return []domain.CodeTask{
 		{
-			Type:        "Микро-задача с кодом",
-			Title:       "Уникальные значения массива",
-			Description: "Напишите функцию uniqueValues, которая принимает массив и возвращает новый массив без повторяющихся значений, сохраняя исходный порядок.",
-			Language:    "javascript",
-			FileName:    "solution.js",
-			StarterCode: "function uniqueValues(items) {\n  // Напишите решение\n\n}",
+			Type:          "Микро-задача с кодом",
+			Title:         "Уникальные значения массива",
+			Description:   "Напишите функцию uniqueValues, которая принимает массив и возвращает новый массив без повторяющихся значений, сохраняя исходный порядок.",
+			Language:      "javascript",
+			EntryFunction: "uniqueValues",
+			FileName:      "solution.js",
+			StarterCode:   "function uniqueValues(items) {\n  // Напишите решение\n\n}",
 			Examples: []domain.CodeExample{
 				{Input: "[1, 2, 2, 3]", Output: "[1, 2, 3]"},
 			},
 			Tests: []domain.CodeTest{
-				{ID: "array", Title: "Обычный массив"},
-				{ID: "strings", Title: "Дубликаты строк"},
-				{ID: "empty", Title: "Пустой массив"},
-				{ID: "mixed", Title: "Смешанные типы"},
+				{ID: "array", Title: "Обычный массив", Input: `[3, 1, 3, 2]`, Expected: `[3, 1, 2]`},
+				{ID: "strings", Title: "Дубликаты строк", Input: `["a", "a", "b"]`, Expected: `["a", "b"]`},
+				{ID: "empty", Title: "Пустой массив", Input: `[]`, Expected: `[]`},
+				{ID: "mixed", Title: "Смешанные типы", Input: `[1, "1", 1]`, Expected: `[1, "1"]`},
 			},
 			Hints: []string{
 				"Объект Set хранит только уникальные значения.",
@@ -73,20 +74,21 @@ func mockCodeTasks() []domain.CodeTask {
 			},
 		},
 		{
-			Type:        "Микро-задача с кодом",
-			Title:       "Сумма чисел",
-			Description: "Напишите функцию sum, которая принимает массив чисел и возвращает их сумму. Для пустого массива верните 0.",
-			Language:    "javascript",
-			FileName:    "solution.js",
-			StarterCode: "function sum(numbers) {\n  // Напишите решение\n\n}",
+			Type:          "Микро-задача с кодом",
+			Title:         "Сумма чисел",
+			Description:   "Напишите функцию sum, которая принимает массив чисел и возвращает их сумму. Для пустого массива верните 0.",
+			Language:      "javascript",
+			EntryFunction: "sum",
+			FileName:      "solution.js",
+			StarterCode:   "function sum(numbers) {\n  // Напишите решение\n\n}",
 			Examples: []domain.CodeExample{
 				{Input: "[1, 2, 3]", Output: "6"},
 			},
 			Tests: []domain.CodeTest{
-				{ID: "positive", Title: "Положительные числа"},
-				{ID: "negative", Title: "Отрицательные числа"},
-				{ID: "empty", Title: "Пустой массив"},
-				{ID: "single", Title: "Один элемент"},
+				{ID: "positive", Title: "Положительные числа", Input: `[1, 2, 3]`, Expected: `6`},
+				{ID: "negative", Title: "Отрицательные числа", Input: `[-1, -2, 4]`, Expected: `1`},
+				{ID: "empty", Title: "Пустой массив", Input: `[]`, Expected: `0`},
+				{ID: "single", Title: "Один элемент", Input: `[4]`, Expected: `4`},
 			},
 			Hints: []string{
 				"Массив можно обойти методом reduce.",

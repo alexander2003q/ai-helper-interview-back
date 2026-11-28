@@ -10,19 +10,24 @@ import (
 	"ai-helper-interview/backend/internal/ports"
 )
 
+const sessionTTL = 2 * time.Hour
+
 type CreateQuestionnaire struct {
 	questions ports.TheoryQuestionGenerator
 	codeTasks ports.CodeTaskGenerator
+	sessions  ports.TrainingSessionStore
 	now       func() time.Time
 }
 
 func NewCreateQuestionnaire(
 	questions ports.TheoryQuestionGenerator,
 	codeTasks ports.CodeTaskGenerator,
+	sessions ports.TrainingSessionStore,
 ) *CreateQuestionnaire {
 	return &CreateQuestionnaire{
 		questions: questions,
 		codeTasks: codeTasks,
+		sessions:  sessions,
 		now:       time.Now,
 	}
 }
@@ -58,8 +63,13 @@ func (uc *CreateQuestionnaire) Execute(
 		hints.PerTask = 0
 	}
 
+	questionnaireID := fmt.Sprintf("questionnaire-%d", uc.now().UTC().UnixNano())
+	if err := uc.saveSession(ctx, questionnaireID, codeTasks, input.Config.AttemptsPerTask); err != nil {
+		return domain.Questionnaire{}, err
+	}
+
 	return domain.Questionnaire{
-		ID:              fmt.Sprintf("questionnaire-%d", uc.now().UTC().UnixNano()),
+		ID:              questionnaireID,
 		Topic:           topics[0],
 		Topics:          topics,
 		Level:           input.Level.DisplayName(),
@@ -137,6 +147,25 @@ func (uc *CreateQuestionnaire) generateCodeTasks(
 	}
 
 	return codeTasks, nil
+}
+
+func (uc *CreateQuestionnaire) saveSession(
+	ctx context.Context,
+	id string,
+	codeTasks []domain.CodeTask,
+	attemptsPerTask int,
+) error {
+	tasks := make(map[int]domain.SessionCodeTask, len(codeTasks))
+	for _, task := range codeTasks {
+		tasks[task.ID] = domain.SessionCodeTask{Task: task}
+	}
+
+	return uc.sessions.Save(ctx, domain.TrainingSession{
+		ID:              id,
+		ExpiresAt:       uc.now().Add(sessionTTL),
+		AttemptsPerTask: attemptsPerTask,
+		CodeTasks:       tasks,
+	})
 }
 
 func normalizeFocusTopics(groups []domain.FocusTopicGroup) []domain.FocusTopicGroup {

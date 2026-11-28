@@ -2,14 +2,18 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"ai-helper-interview/backend/internal/delivery/httpapi"
+	"ai-helper-interview/backend/internal/domain"
 	"ai-helper-interview/backend/internal/provider/memory"
 	"ai-helper-interview/backend/internal/usecase"
 )
@@ -210,12 +214,182 @@ func TestCORSAllowsSwaggerUI(t *testing.T) {
 	}
 }
 
+func TestCheckCodeAttempt(t *testing.T) {
+	t.Parallel()
+
+	router := newTestRouter()
+	created := createCodeQuestionnaire(t, router)
+
+	passed := postAttempt(t, router, created.ID, created.TaskID, "function uniqueValues(items) {\n  return [...new Set(items)]\n}")
+	if !passed.Passed || passed.Solution == nil || passed.AttemptsLeft != 2 {
+		t.Fatalf("expected a solved attempt, got %+v", passed)
+	}
+	if len(passed.Results) != 4 || !passed.Results[0].Passed {
+		t.Fatalf("expected four passed tests, got %+v", passed.Results)
+	}
+
+	created = createCodeQuestionnaire(t, router)
+	failed := postAttempt(t, router, created.ID, created.TaskID, "function uniqueValues(items) {\n  return items\n}")
+	if failed.Passed || failed.Solution != nil || failed.AttemptsLeft != 2 {
+		t.Fatalf("expected a failed attempt without a solution, got %+v", failed)
+	}
+	if failed.Results[0].Passed || failed.Results[0].Message == "" {
+		t.Fatalf("expected the first test to fail with a message, got %+v", failed.Results[0])
+	}
+
+	postAttempt(t, router, created.ID, created.TaskID, "function uniqueValues(items) { return items }")
+	last := postAttempt(t, router, created.ID, created.TaskID, "function uniqueValues(items) { return items }")
+	if last.Passed || last.Solution == nil || last.AttemptsLeft != 0 {
+		t.Fatalf("expected the solution after the last attempt, got %+v", last)
+	}
+
+	exhausted := postAttemptStatus(t, router, created.ID, created.TaskID, "function uniqueValues(items) { return items }")
+	if exhausted != http.StatusConflict {
+		t.Fatalf("expected status %d, got %d", http.StatusConflict, exhausted)
+	}
+}
+
+func TestCreateQuestionnaireHidesCodeSolution(t *testing.T) {
+	t.Parallel()
+
+	router := newTestRouter()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/questionnaires", bytes.NewReader([]byte(`{
+      "topics": ["React"],
+      "level": "junior",
+      "responseFormat": "text",
+      "trainingConfig": {
+        "theory": {"enabled": false, "count": 0},
+        "code": {"enabled": true, "count": 1},
+        "hints": {"enabled": false, "perTask": 0},
+        "attemptsPerTask": 1
+      }
+    }`)))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "new Set") || strings.Contains(response.Body.String(), "expected") {
+		t.Fatalf("code task response leaks hidden data: %s", response.Body.String())
+	}
+}
+
+type createdCodeTask struct {
+	ID     string
+	TaskID int
+}
+
+type attemptPayload struct {
+	Passed       bool `json:"passed"`
+	AttemptsLeft int  `json:"attemptsLeft"`
+	Results      []struct {
+		Passed  bool   `json:"passed"`
+		Message string `json:"message"`
+	} `json:"results"`
+	Solution *struct {
+		Code string `json:"code"`
+	} `json:"solution"`
+}
+
+func createCodeQuestionnaire(t *testing.T, router http.Handler) createdCodeTask {
+	t.Helper()
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/questionnaires", bytes.NewReader([]byte(`{
+      "topics": ["React"],
+      "level": "middle",
+      "responseFormat": "text",
+      "trainingConfig": {
+        "theory": {"enabled": false, "count": 0},
+        "code": {"enabled": true, "count": 1},
+        "hints": {"enabled": false, "perTask": 0},
+        "attemptsPerTask": 3
+      }
+    }`)))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create questionnaire: status %d: %s", response.Code, response.Body.String())
+	}
+
+	var payload struct {
+		ID    string `json:"id"`
+		Tasks []struct {
+			ID int `json:"id"`
+		} `json:"tasks"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode questionnaire: %v", err)
+	}
+	if payload.ID == "" || len(payload.Tasks) != 1 {
+		t.Fatalf("unexpected questionnaire: %+v", payload)
+	}
+
+	return createdCodeTask{ID: payload.ID, TaskID: payload.Tasks[0].ID}
+}
+
+func postAttempt(t *testing.T, router http.Handler, questionnaireID string, taskID int, code string) attemptPayload {
+	t.Helper()
+
+	response := postAttemptResponse(t, router, questionnaireID, taskID, code)
+	if response.Code != http.StatusOK {
+		t.Fatalf("check code: status %d: %s", response.Code, response.Body.String())
+	}
+
+	var payload attemptPayload
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode attempt: %v", err)
+	}
+	return payload
+}
+
+func postAttemptStatus(t *testing.T, router http.Handler, questionnaireID string, taskID int, code string) int {
+	t.Helper()
+	return postAttemptResponse(t, router, questionnaireID, taskID, code).Code
+}
+
+func postAttemptResponse(t *testing.T, router http.Handler, questionnaireID string, taskID int, code string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	body, err := json.Marshal(map[string]string{"code": code})
+	if err != nil {
+		t.Fatalf("marshal attempt: %v", err)
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		fmt.Sprintf("/api/v1/questionnaires/%s/tasks/%d/attempts", questionnaireID, taskID),
+		bytes.NewReader(body),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	return response
+}
+
+type fakeCodeExecutor struct{}
+
+func (fakeCodeExecutor) Execute(
+	_ context.Context,
+	_ domain.CodeTask,
+	code string,
+	test domain.CodeTest,
+) (string, error) {
+	if strings.Contains(code, "new Set") || strings.Contains(code, "reduce") {
+		return test.Expected, nil
+	}
+	return "null", nil
+}
+
 func newTestRouter() http.Handler {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	questions := memory.NewTheoryQuestionGenerator()
 	codeTasks := memory.NewCodeTaskGenerator()
-	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks)
-	handler := httpapi.NewQuestionnaireHandler(createQuestionnaire, logger)
+	sessions := memory.NewSessionStore()
+	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks, sessions)
+	checkCode := usecase.NewCheckCodeAttempt(sessions, fakeCodeExecutor{})
+	handler := httpapi.NewQuestionnaireHandler(createQuestionnaire, checkCode, logger)
 
 	return httpapi.NewRouter(
 		handler,
