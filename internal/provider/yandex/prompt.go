@@ -123,6 +123,40 @@ func codeUserPrompt(input domain.CodeGenerationInput) string {
 	)
 }
 
+func trainingMessages(
+	input domain.CreateQuestionnaireInput,
+	codeInput domain.CodeGenerationInput,
+) []chatMessage {
+	theory := domain.TrainingRequested(input.Config.Theory)
+	code := domain.TrainingRequested(input.Config.Code)
+	theoryInput := domain.TheoryGenerationInput{
+		Topics:      input.Topics,
+		FocusTopics: input.FocusTopics,
+		Vacancy:     input.Vacancy,
+		Level:       input.Level,
+		Count:       input.Config.Theory.Count,
+	}
+
+	switch {
+	case theory && !code:
+		return theoryMessages(theoryInput)
+	case code && !theory:
+		return codeMessages(codeInput)
+	default:
+		return []chatMessage{
+			{
+				Role: "system",
+				Content: theorySystemPrompt + "\n" + codeSystemPrompt +
+					"\nВерни один JSON с полями questions и tasks. Вопросы остаются вопросами a–d, задачи с кодом лежат только в tasks.",
+			},
+			{
+				Role:    "user",
+				Content: userPrompt(theoryInput) + "\n" + codeUserPrompt(codeInput),
+			},
+		}
+	}
+}
+
 func codeFocusPrompt(directions []string, groups []domain.FocusTopicGroup) string {
 	if len(groups) == 0 {
 		return "Темы направлений не выбраны: покрой направление задачами с честными проверками."

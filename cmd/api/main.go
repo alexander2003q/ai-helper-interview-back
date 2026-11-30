@@ -26,10 +26,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	questions := yandex.NewTheoryQuestionGenerator(cfg.Yandex)
-	codeTasks := yandex.NewCodeTaskGenerator(cfg.Yandex)
+	materials := yandex.NewTrainingGenerator(cfg.Yandex)
 	sessions := memory.NewSessionStore()
-	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks, sessions)
+	createQuestionnaire := usecase.NewCreateQuestionnaire(materials, sessions, logger)
 	checkCode := usecase.NewCheckCodeAttempt(
 		sessions,
 		piston.NewExecutor(piston.NewClient(cfg.Piston.BaseURL, cfg.Piston.Timeout)),

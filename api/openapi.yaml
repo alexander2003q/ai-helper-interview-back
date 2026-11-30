@@ -6,7 +6,8 @@ info:
     API для создания тренировки технического интервью.
 
     Теоретические вопросы с вариантами a–d и микро-задачи с кодом
-    генерирует Yandex AI Studio. Если в запросе есть темы направлений,
+    генерирует Yandex AI Studio одним запросом. Создание возвращает id,
+    готовый опросник забирается отдельным опросом. Если в запросе есть темы направлений,
     вопросы составляются по ним. Задачи с кодом создаются только для
     JavaScript: их решение проверяется отдельным запросом через Piston.
     Вместо готовой программы задача хранит короткий фрагмент приёма
@@ -25,11 +26,13 @@ paths:
     post:
       tags:
         - Questionnaires
-      summary: Создать опросник
+      summary: Поставить генерацию опросника
       description: |
-        Проверяет настройки тренировки и запрашивает теоретические вопросы
-        и задачи с кодом у Yandex AI Studio. Задачи с кодом доступны
-        только для направления JavaScript.
+        Проверяет настройки и сразу возвращает id. Вопросы a–d и задачи
+        с кодом запрашиваются у Yandex одним вызовом уже после ответа.
+        В Swagger нажмите Execute, скопируйте id и вызовите
+        `GET /api/v1/questionnaires/{questionnaireID}`, пока status
+        не станет `ready`. Задачи с кодом доступны только для JavaScript.
       operationId: createQuestionnaire
       requestBody:
         required: true
@@ -84,40 +87,15 @@ paths:
                       perTask: 0
                     attemptsPerTask: 3
       responses:
-        "201":
-          description: Опросник успешно создан
+        "202":
+          description: Генерация поставлена в очередь
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Questionnaire"
+                $ref: "#/components/schemas/Generation"
               example:
                 id: questionnaire-1795219200000000000
-                topic: React
-                topics:
-                  - React
-                level: Middle
-                responseFormat: text
-                total: 1
-                attemptsPerTask: 3
-                hints:
-                  enabled: true
-                  perTask: 2
-                tasks:
-                  - kind: question
-                    id: 1
-                    type: Теоретический вопрос
-                    prompt: Для чего React использует key при рендере списка?
-                    answers:
-                      - id: a
-                        text: Для стилизации элементов
-                      - id: b
-                        text: Для сортировки данных
-                      - id: c
-                        text: Для сопоставления элементов между рендерами
-                      - id: d
-                        text: Для передачи значения в props
-                    correctAnswerId: c
-                    explanation: Стабильный key помогает React сопоставлять элементы списка между рендерами.
+                status: pending
         "400":
           description: Тело запроса содержит некорректный JSON или неизвестные поля
           content:
@@ -181,16 +159,6 @@ paths:
                       code: validation_error
                       message: must not be greater than 20
                       field: trainingConfig.theory.count
-        "502":
-          description: Генератор не смог сформировать корректный опросник
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              example:
-                error:
-                  code: question_generation_failed
-                  message: could not generate questionnaire
         "500":
           description: Непредвиденная ошибка backend
           content:
@@ -201,6 +169,84 @@ paths:
                 error:
                   code: internal_error
                   message: internal server error
+
+  /api/v1/questionnaires/{questionnaireID}:
+    get:
+      tags:
+        - Questionnaires
+      summary: Получить статус генерации
+      description: |
+        Короткий запрос для опроса. Пока Yandex собирает опросник,
+        status равен pending. ready содержит весь опросник.
+        failed значит, что генерация не удалась и её можно запустить снова.
+      operationId: getQuestionnaireGeneration
+      parameters:
+        - name: questionnaireID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Текущее состояние генерации
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Generation"
+              examples:
+                pending:
+                  summary: Генерация ещё идёт
+                  value:
+                    id: questionnaire-1795219200000000000
+                    status: pending
+                ready:
+                  summary: Опросник готов
+                  value:
+                    id: questionnaire-1795219200000000000
+                    status: ready
+                    questionnaire:
+                      id: questionnaire-1795219200000000000
+                      topic: JavaScript
+                      topics:
+                        - JavaScript
+                      level: Middle
+                      responseFormat: text
+                      total: 1
+                      attemptsPerTask: 3
+                      hints:
+                        enabled: true
+                        perTask: 2
+                      tasks:
+                        - kind: question
+                          id: 1
+                          type: Теоретический вопрос
+                          prompt: Когда промис попадает в очередь микрозадач?
+                          answers:
+                            - id: a
+                              text: Сразу после вызова
+                            - id: b
+                              text: После текущего стека вызовов
+                            - id: c
+                              text: Вместе с таймерами
+                            - id: d
+                              text: До синхронного кода
+                          correctAnswerId: b
+                          explanation: Реакция на промис выполняется как микрозадача после текущего стека.
+                failed:
+                  summary: Генерация не удалась
+                  value:
+                    id: questionnaire-1795219200000000000
+                    status: failed
+        "404":
+          description: Опросник не найден или его сессия истекла
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: not_found
+                  message: questionnaire not found
 
   /api/v1/questionnaires/{questionnaireID}/tasks/{taskID}/attempts:
     post:
@@ -404,6 +450,23 @@ components:
           minimum: 0
           maximum: 3
           example: 2
+
+    Generation:
+      type: object
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - ready
+            - failed
+        questionnaire:
+          $ref: "#/components/schemas/Questionnaire"
 
     Questionnaire:
       type: object

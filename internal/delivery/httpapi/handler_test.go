@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"ai-helper-interview/backend/internal/delivery/httpapi"
 	"ai-helper-interview/backend/internal/domain"
@@ -43,32 +44,26 @@ func TestCreateQuestionnaire(t *testing.T) {
 
 	router.ServeHTTP(response, request)
 
-	if response.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, response.Code, response.Body.String())
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusAccepted, response.Code, response.Body.String())
 	}
 
 	if origin := response.Header().Get("Access-Control-Allow-Origin"); origin != "http://localhost:5173" {
 		t.Fatalf("unexpected CORS origin: %q", origin)
 	}
 
-	var payload struct {
-		Topic           string `json:"topic"`
-		Level           string `json:"level"`
-		Total           int    `json:"total"`
-		AttemptsPerTask int    `json:"attemptsPerTask"`
-		Hints           struct {
-			Enabled bool `json:"enabled"`
-			PerTask int  `json:"perTask"`
-		} `json:"hints"`
-		Tasks []struct {
-			Kind  string   `json:"kind"`
-			Hints []string `json:"hints"`
-		} `json:"tasks"`
+	var created struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
 	}
-
-	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(response.Body).Decode(&created); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
+	if created.ID == "" || created.Status != "pending" {
+		t.Fatalf("unexpected generation receipt: %+v", created)
+	}
+
+	payload := waitForQuestionnaire(t, router, created.ID)
 
 	if payload.Topic != "JavaScript" || payload.Level != "Middle" {
 		t.Fatalf("unexpected questionnaire metadata: %+v", payload)
@@ -125,24 +120,18 @@ func TestCreateQuestionnaireCodeOnly(t *testing.T) {
 
 	router.ServeHTTP(response, request)
 
-	if response.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, response.Code, response.Body.String())
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusAccepted, response.Code, response.Body.String())
 	}
 
-	var payload struct {
-		Total int `json:"total"`
-		Hints struct {
-			Enabled bool `json:"enabled"`
-			PerTask int  `json:"perTask"`
-		} `json:"hints"`
-		Tasks []struct {
-			Kind  string   `json:"kind"`
-			Hints []string `json:"hints"`
-		} `json:"tasks"`
+	var created struct {
+		ID string `json:"id"`
 	}
-	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(response.Body).Decode(&created); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
+
+	payload := waitForQuestionnaire(t, router, created.ID)
 
 	if payload.Total != 1 || len(payload.Tasks) != 1 || payload.Tasks[0].Kind != "code" {
 		t.Fatalf("expected one code task, got %+v", payload)
@@ -297,8 +286,28 @@ func TestCreateQuestionnaireHidesCodeSolution(t *testing.T) {
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
-	if response.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, response.Code, response.Body.String())
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusAccepted, response.Code, response.Body.String())
+	}
+
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&created); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/questionnaires/"+created.ID, nil)
+	response = httptest.NewRecorder()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		response = httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if strings.Contains(response.Body.String(), `"status":"ready"`) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+		request = httptest.NewRequest(http.MethodGet, "/api/v1/questionnaires/"+created.ID, nil)
 	}
 	if strings.Contains(response.Body.String(), "new Set") || strings.Contains(response.Body.String(), "expected") {
 		t.Fatalf("code task response leaks hidden data: %s", response.Body.String())
@@ -339,24 +348,73 @@ func createCodeQuestionnaire(t *testing.T, router http.Handler) createdCodeTask 
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusCreated {
+	if response.Code != http.StatusAccepted {
 		t.Fatalf("create questionnaire: status %d: %s", response.Code, response.Body.String())
 	}
 
-	var payload struct {
-		ID    string `json:"id"`
-		Tasks []struct {
-			ID int `json:"id"`
-		} `json:"tasks"`
+	var created struct {
+		ID string `json:"id"`
 	}
-	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(response.Body).Decode(&created); err != nil {
 		t.Fatalf("decode questionnaire: %v", err)
 	}
+
+	payload := waitForQuestionnaire(t, router, created.ID)
 	if payload.ID == "" || len(payload.Tasks) != 1 {
 		t.Fatalf("unexpected questionnaire: %+v", payload)
 	}
 
 	return createdCodeTask{ID: payload.ID, TaskID: payload.Tasks[0].ID}
+}
+
+type readyQuestionnaire struct {
+	ID              string `json:"id"`
+	Topic           string `json:"topic"`
+	Level           string `json:"level"`
+	Total           int    `json:"total"`
+	AttemptsPerTask int    `json:"attemptsPerTask"`
+	Hints           struct {
+		Enabled bool `json:"enabled"`
+		PerTask int  `json:"perTask"`
+	} `json:"hints"`
+	Tasks []struct {
+		ID    int      `json:"id"`
+		Kind  string   `json:"kind"`
+		Hints []string `json:"hints"`
+	} `json:"tasks"`
+}
+
+func waitForQuestionnaire(t *testing.T, router http.Handler, id string) readyQuestionnaire {
+	t.Helper()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/questionnaires/"+id, nil)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("read questionnaire: status %d: %s", response.Code, response.Body.String())
+		}
+
+		var payload struct {
+			Status        string             `json:"status"`
+			Questionnaire readyQuestionnaire `json:"questionnaire"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode questionnaire: %v", err)
+		}
+		switch payload.Status {
+		case "ready":
+			return payload.Questionnaire
+		case "failed":
+			t.Fatalf("generation failed: %s", response.Body.String())
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("questionnaire stayed %s", payload.Status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func postAttempt(t *testing.T, router http.Handler, questionnaireID string, taskID int, code string) attemptPayload {
@@ -418,10 +476,12 @@ func (fakeCodeExecutor) Execute(
 
 func newTestRouter() http.Handler {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	questions := memory.NewTheoryQuestionGenerator()
-	codeTasks := memory.NewCodeTaskGenerator()
 	sessions := memory.NewSessionStore()
-	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks, sessions)
+	createQuestionnaire := usecase.NewCreateQuestionnaire(
+		memory.NewTrainingGenerator(),
+		sessions,
+		logger,
+	)
 	checkCode := usecase.NewCheckCodeAttempt(sessions, fakeCodeExecutor{})
 	handler := httpapi.NewQuestionnaireHandler(createQuestionnaire, checkCode, logger)
 

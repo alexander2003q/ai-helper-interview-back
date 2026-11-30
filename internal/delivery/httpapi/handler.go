@@ -70,7 +70,7 @@ func (h *QuestionnaireHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	questionnaire, err := h.createQuestionnaire.Execute(r.Context(), request.toDomain())
+	generation, err := h.createQuestionnaire.Execute(r.Context(), request.toDomain())
 	if err != nil {
 		var validationError *domain.ValidationError
 		if errors.As(err, &validationError) {
@@ -101,7 +101,23 @@ func (h *QuestionnaireHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, toQuestionnaireResponse(questionnaire))
+	writeJSON(w, http.StatusAccepted, toGenerationResponse(generation))
+}
+
+func (h *QuestionnaireHandler) Get(w http.ResponseWriter, r *http.Request) {
+	generation, err := h.createQuestionnaire.Get(r.Context(), r.PathValue("questionnaireID"))
+	if err != nil {
+		if errors.Is(err, domain.ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "questionnaire not found", "")
+			return
+		}
+
+		h.logger.Error("read questionnaire failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "internal server error", "")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, toGenerationResponse(generation))
 }
 
 func (h *QuestionnaireHandler) CheckCode(w http.ResponseWriter, r *http.Request) {

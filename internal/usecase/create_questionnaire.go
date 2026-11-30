@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -13,21 +14,25 @@ import (
 const sessionTTL = 2 * time.Hour
 
 type CreateQuestionnaire struct {
-	questions ports.TheoryQuestionGenerator
-	codeTasks ports.CodeTaskGenerator
+	materials ports.TrainingGenerator
 	sessions  ports.TrainingSessionStore
+	logger    *slog.Logger
 	now       func() time.Time
 }
 
 func NewCreateQuestionnaire(
-	questions ports.TheoryQuestionGenerator,
-	codeTasks ports.CodeTaskGenerator,
+	materials ports.TrainingGenerator,
 	sessions ports.TrainingSessionStore,
+	logger *slog.Logger,
 ) *CreateQuestionnaire {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
 	return &CreateQuestionnaire{
-		questions: questions,
-		codeTasks: codeTasks,
+		materials: materials,
 		sessions:  sessions,
+		logger:    logger,
 		now:       time.Now,
 	}
 }
@@ -35,25 +40,71 @@ func NewCreateQuestionnaire(
 func (uc *CreateQuestionnaire) Execute(
 	ctx context.Context,
 	input domain.CreateQuestionnaireInput,
-) (domain.Questionnaire, error) {
+) (domain.Generation, error) {
 	if err := input.Validate(); err != nil {
-		return domain.Questionnaire{}, err
+		return domain.Generation{}, err
 	}
 
-	topics := make([]string, 0, len(input.Topics))
-	for _, topic := range input.Topics {
-		topics = append(topics, strings.TrimSpace(topic))
-	}
-	focusTopics := normalizeFocusTopics(input.FocusTopics)
+	input.Topics = trimTopics(input.Topics)
+	input.FocusTopics = normalizeFocusTopics(input.FocusTopics)
+	input.Vacancy = strings.TrimSpace(input.Vacancy)
 
-	questions, err := uc.generateQuestions(ctx, input, topics, focusTopics)
+	if domain.TrainingRequested(input.Config.Code) {
+		if _, _, err := domain.CodeCheckScope(input.Topics, input.FocusTopics); err != nil {
+			return domain.Generation{}, err
+		}
+	}
+
+	questionnaireID := fmt.Sprintf("questionnaire-%d", uc.now().UTC().UnixNano())
+	if err := uc.sessions.Save(ctx, domain.TrainingSession{
+		ID:              questionnaireID,
+		ExpiresAt:       uc.now().Add(sessionTTL),
+		AttemptsPerTask: input.Config.AttemptsPerTask,
+		Status:          domain.GenerationPending,
+		CodeTasks:       map[int]domain.SessionCodeTask{},
+	}); err != nil {
+		return domain.Generation{}, err
+	}
+
+	go uc.generate(questionnaireID, input)
+
+	return domain.Generation{
+		ID:     questionnaireID,
+		Status: domain.GenerationPending,
+	}, nil
+}
+
+func (uc *CreateQuestionnaire) Get(ctx context.Context, id string) (domain.Generation, error) {
+	session, err := uc.sessions.Load(ctx, id)
 	if err != nil {
-		return domain.Questionnaire{}, err
+		return domain.Generation{}, err
 	}
 
-	codeTasks, err := uc.generateCodeTasks(ctx, input, topics, focusTopics)
+	generation := domain.Generation{
+		ID:     session.ID,
+		Status: session.Status,
+	}
+	if session.Status == domain.GenerationReady {
+		questionnaire := session.Questionnaire
+		generation.Questionnaire = &questionnaire
+	}
+
+	return generation, nil
+}
+
+func (uc *CreateQuestionnaire) generate(id string, input domain.CreateQuestionnaireInput) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			uc.logger.Error("questionnaire generation panicked", "id", id, "error", recovered)
+			_ = uc.sessions.FinishGeneration(context.Background(), id, domain.Questionnaire{}, true)
+		}
+	}()
+
+	questions, codeTasks, err := uc.materials.Generate(context.Background(), input)
 	if err != nil {
-		return domain.Questionnaire{}, err
+		uc.logger.Error("questionnaire generation failed", "id", id, "error", err)
+		_ = uc.sessions.FinishGeneration(context.Background(), id, domain.Questionnaire{}, true)
+		return
 	}
 
 	assignTaskIDs(questions, codeTasks)
@@ -63,116 +114,29 @@ func (uc *CreateQuestionnaire) Execute(
 		hints.PerTask = 0
 	}
 
-	questionnaireID := fmt.Sprintf("questionnaire-%d", uc.now().UTC().UnixNano())
-	if err := uc.saveSession(ctx, questionnaireID, codeTasks, input.Config.AttemptsPerTask); err != nil {
-		return domain.Questionnaire{}, err
-	}
-
-	return domain.Questionnaire{
-		ID:              questionnaireID,
-		Topic:           topics[0],
-		Topics:          topics,
+	questionnaire := domain.Questionnaire{
+		ID:              id,
+		Topic:           input.Topics[0],
+		Topics:          input.Topics,
 		Level:           input.Level.DisplayName(),
 		ResponseFormat:  input.ResponseFormat,
 		AttemptsPerTask: input.Config.AttemptsPerTask,
 		Hints:           hints,
 		Questions:       questions,
 		CodeTasks:       codeTasks,
-	}, nil
+	}
+	if err := uc.sessions.FinishGeneration(context.Background(), id, questionnaire, false); err != nil {
+		uc.logger.Error("save questionnaire failed", "id", id, "error", err)
+	}
 }
 
-func (uc *CreateQuestionnaire) generateQuestions(
-	ctx context.Context,
-	input domain.CreateQuestionnaireInput,
-	topics []string,
-	focusTopics []domain.FocusTopicGroup,
-) ([]domain.Question, error) {
-	if !domain.TrainingRequested(input.Config.Theory) {
-		return []domain.Question{}, nil
+func trimTopics(topics []string) []string {
+	trimmed := make([]string, 0, len(topics))
+	for _, topic := range topics {
+		trimmed = append(trimmed, strings.TrimSpace(topic))
 	}
 
-	questions, err := uc.questions.Generate(ctx, domain.TheoryGenerationInput{
-		Topics:      topics,
-		FocusTopics: focusTopics,
-		Vacancy:     strings.TrimSpace(input.Vacancy),
-		Level:       input.Level,
-		Count:       input.Config.Theory.Count,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(questions) != input.Config.Theory.Count {
-		return nil, fmt.Errorf(
-			"%w: expected %d questions, got %d",
-			ports.ErrQuestionGeneration,
-			input.Config.Theory.Count,
-			len(questions),
-		)
-	}
-
-	return questions, nil
-}
-
-func (uc *CreateQuestionnaire) generateCodeTasks(
-	ctx context.Context,
-	input domain.CreateQuestionnaireInput,
-	topics []string,
-	focusTopics []domain.FocusTopicGroup,
-) ([]domain.CodeTask, error) {
-	if !domain.TrainingRequested(input.Config.Code) {
-		return []domain.CodeTask{}, nil
-	}
-
-	codeTopics, codeFocus, err := domain.CodeCheckScope(topics, focusTopics)
-	if err != nil {
-		return nil, err
-	}
-
-	hintsPerTask := 0
-	if input.Config.Hints.Enabled {
-		hintsPerTask = input.Config.Hints.PerTask
-	}
-
-	codeTasks, err := uc.codeTasks.Generate(ctx, domain.CodeGenerationInput{
-		Topics:       codeTopics,
-		FocusTopics:  codeFocus,
-		Vacancy:      strings.TrimSpace(input.Vacancy),
-		Level:        input.Level,
-		Count:        input.Config.Code.Count,
-		HintsPerTask: hintsPerTask,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(codeTasks) != input.Config.Code.Count {
-		return nil, fmt.Errorf(
-			"%w: expected %d code tasks, got %d",
-			ports.ErrQuestionGeneration,
-			input.Config.Code.Count,
-			len(codeTasks),
-		)
-	}
-
-	return codeTasks, nil
-}
-
-func (uc *CreateQuestionnaire) saveSession(
-	ctx context.Context,
-	id string,
-	codeTasks []domain.CodeTask,
-	attemptsPerTask int,
-) error {
-	tasks := make(map[int]domain.SessionCodeTask, len(codeTasks))
-	for _, task := range codeTasks {
-		tasks[task.ID] = domain.SessionCodeTask{Task: task}
-	}
-
-	return uc.sessions.Save(ctx, domain.TrainingSession{
-		ID:              id,
-		ExpiresAt:       uc.now().Add(sessionTTL),
-		AttemptsPerTask: attemptsPerTask,
-		CodeTasks:       tasks,
-	})
+	return trimmed
 }
 
 func normalizeFocusTopics(groups []domain.FocusTopicGroup) []domain.FocusTopicGroup {

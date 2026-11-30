@@ -146,6 +146,25 @@ func (task taskResponse) MarshalJSON() ([]byte, error) {
 	return json.Marshal(task.question)
 }
 
+type generationResponse struct {
+	ID            string                  `json:"id"`
+	Status        domain.GenerationStatus `json:"status"`
+	Questionnaire *questionnaireResponse  `json:"questionnaire,omitempty"`
+}
+
+func toGenerationResponse(generation domain.Generation) generationResponse {
+	response := generationResponse{
+		ID:     generation.ID,
+		Status: generation.Status,
+	}
+	if generation.Questionnaire != nil {
+		questionnaire := toQuestionnaireResponse(*generation.Questionnaire)
+		response.Questionnaire = &questionnaire
+	}
+
+	return response
+}
+
 type questionnaireResponse struct {
 	ID              string                `json:"id"`
 	Topic           string                `json:"topic"`

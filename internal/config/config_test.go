@@ -30,7 +30,7 @@ func TestLoadYandexConfig(t *testing.T) {
 	if cfg.Yandex.BaseURL != "https://llm.api.cloud.yandex.net/v1" {
 		t.Fatalf("unexpected base URL %q", cfg.Yandex.BaseURL)
 	}
-	if cfg.Yandex.Timeout != 75*time.Second {
+	if cfg.Yandex.Timeout != 4*time.Minute {
 		t.Fatalf("unexpected timeout %s", cfg.Yandex.Timeout)
 	}
 	if cfg.WriteTimeout != 180*time.Second {

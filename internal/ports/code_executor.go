@@ -16,4 +16,5 @@ type CodeExecutor interface {
 type TrainingSessionStore interface {
 	Save(ctx context.Context, session domain.TrainingSession) error
 	Load(ctx context.Context, id string) (domain.TrainingSession, error)
+	FinishGeneration(ctx context.Context, id string, questionnaire domain.Questionnaire, failed bool) error
 }

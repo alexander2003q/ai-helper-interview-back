@@ -3,8 +3,9 @@ package yandex
 import "encoding/json"
 
 const (
-	theorySchemaName = "theory_questions"
-	codeSchemaName   = "code_tasks"
+	theorySchemaName   = "theory_questions"
+	codeSchemaName     = "code_tasks"
+	trainingSchemaName = "training_material"
 )
 
 func theoryQuestionsSchema(count int) json.RawMessage {
@@ -136,6 +137,34 @@ func codeTasksSchema(count, hintsPerTask int) json.RawMessage {
 	}
 
 	return mustJSON(schema)
+}
+
+func trainingSchema(questionCount, taskCount, hintsPerTask int) json.RawMessage {
+	switch {
+	case questionCount == 0:
+		return codeTasksSchema(taskCount, hintsPerTask)
+	case taskCount == 0:
+		return theoryQuestionsSchema(questionCount)
+	}
+
+	var questions map[string]any
+	var tasks map[string]any
+	if err := json.Unmarshal(theoryQuestionsSchema(questionCount), &questions); err != nil {
+		panic(err)
+	}
+	if err := json.Unmarshal(codeTasksSchema(taskCount, hintsPerTask), &tasks); err != nil {
+		panic(err)
+	}
+
+	properties, _ := questions["properties"].(map[string]any)
+	taskProperties, _ := tasks["properties"].(map[string]any)
+	for key, value := range taskProperties {
+		properties[key] = value
+	}
+	questions["properties"] = properties
+	questions["required"] = []string{"questions", "tasks"}
+
+	return mustJSON(questions)
 }
 
 func mustJSON(value any) json.RawMessage {

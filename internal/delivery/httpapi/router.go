@@ -14,6 +14,7 @@ func NewRouter(
 ) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/questionnaires", handler.Create)
+	mux.HandleFunc("GET /api/v1/questionnaires/{questionnaireID}", handler.Get)
 	mux.HandleFunc(
 		"POST /api/v1/questionnaires/{questionnaireID}/tasks/{taskID}/attempts",
 		handler.CheckCode,
@@ -47,7 +48,7 @@ func corsMiddleware(allowedOrigins string, next http.Handler) http.Handler {
 		_, isAllowed := origins[origin]
 		if origin != "" && (isAllowed || allowAll) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 			w.Header().Set("Vary", "Origin")
 		}

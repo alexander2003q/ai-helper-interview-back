@@ -87,6 +87,10 @@ func (s *memorySessions) Load(_ context.Context, id string) (domain.TrainingSess
 	return session, nil
 }
 
+func (s *memorySessions) FinishGeneration(context.Context, string, domain.Questionnaire, bool) error {
+	return nil
+}
+
 type scriptedExecutor struct {
 	results []domain.CodeTestResult
 }

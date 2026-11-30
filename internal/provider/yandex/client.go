@@ -187,6 +187,21 @@ func completionTokens(questionCount int) int {
 	return tokens
 }
 
+func trainingCompletionTokens(questionCount, taskCount int) int {
+	tokens := 0
+	if questionCount > 0 {
+		tokens += completionTokens(questionCount)
+	}
+	if taskCount > 0 {
+		tokens += codeCompletionTokens(taskCount)
+	}
+	if tokens > 8000 {
+		tokens = 8000
+	}
+
+	return tokens
+}
+
 func codeCompletionTokens(taskCount int) int {
 	tokens := 1600 * taskCount
 	if tokens < 3500 {

@@ -89,7 +89,7 @@ func loadYandex() (YandexConfig, error) {
 		return YandexConfig{}, errors.New("YANDEX_API_KEY and YANDEX_FOLDER_ID are required")
 	}
 
-	timeout := 75 * time.Second
+	timeout := 4 * time.Minute
 	if rawTimeout := strings.TrimSpace(os.Getenv("YANDEX_TIMEOUT")); rawTimeout != "" {
 		parsedTimeout, err := time.ParseDuration(rawTimeout)
 		if err != nil {
