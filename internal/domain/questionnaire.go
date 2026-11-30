@@ -95,6 +95,7 @@ type TheoryGenerationInput struct {
 
 type CodeGenerationInput struct {
 	Topics       []string
+	FocusTopics  []FocusTopicGroup
 	Vacancy      string
 	Level        Level
 	Count        int
@@ -285,10 +286,8 @@ type CodeExample struct {
 }
 
 type CodeTest struct {
-	ID       string
-	Title    string
-	Input    string
-	Expected string
+	ID    string
+	Title string
 }
 
 type CodeSolution struct {
@@ -307,6 +306,7 @@ type CodeTask struct {
 	StarterCode   string
 	Examples      []CodeExample
 	Tests         []CodeTest
+	TestSource    string
 	Hints         []string
 	Solution      CodeSolution
 }

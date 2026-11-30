@@ -5,12 +5,14 @@ info:
   description: |
     API для создания тренировки технического интервью.
 
-    Теоретические вопросы с вариантами a–d генерирует Yandex AI Studio.
-    Если в запросе есть темы направлений, вопросы составляются по ним.
-    Микро-задачи с кодом берутся из встроенного набора, а решение
-    проверяется отдельным запросом через Piston. Количество
-    вопросов, задач, подсказок и попыток берётся из запроса.
-    Нужна хотя бы одна включённая секция с ненулевым количеством.
+    Теоретические вопросы с вариантами a–d и микро-задачи с кодом
+    генерирует Yandex AI Studio. Если в запросе есть темы направлений,
+    вопросы составляются по ним. Задачи с кодом создаются только для
+    JavaScript: их решение проверяется отдельным запросом через Piston.
+    Вместо готовой программы задача хранит короткий фрагмент приёма
+    и текстовое объяснение механизма. Количество вопросов, задач,
+    подсказок и попыток берётся из запроса. Нужна хотя бы одна
+    включённая секция с ненулевым количеством.
 servers:
   - url: /
     description: Backend через Swagger reverse proxy
@@ -25,8 +27,9 @@ paths:
         - Questionnaires
       summary: Создать опросник
       description: |
-        Проверяет настройки тренировки, запрашивает теоретические вопросы
-        у Yandex AI Studio и добавляет моковые задачи с кодом.
+        Проверяет настройки тренировки и запрашивает теоретические вопросы
+        и задачи с кодом у Yandex AI Studio. Задачи с кодом доступны
+        только для направления JavaScript.
       operationId: createQuestionnaire
       requestBody:
         required: true
@@ -35,17 +38,17 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateQuestionnaireRequest"
             examples:
-              reactMiddle:
-                summary: React-разработчик уровня Middle
+              javascriptMiddle:
+                summary: JavaScript-разработчик уровня Middle
                 value:
                   topics:
-                    - React
+                    - JavaScript
                   focusTopics:
-                    - direction: React
+                    - direction: JavaScript
                       topics:
-                        - Хуки
-                        - useEffect
-                  vacancy: React, TypeScript, REST API
+                        - Промисы
+                        - Массивы
+                  vacancy: JavaScript, асинхронность
                   level: middle
                   responseFormat: text
                   trainingConfig:
@@ -205,9 +208,11 @@ paths:
         - Questionnaires
       summary: Проверить решение задачи с кодом
       description: |
-        Запускает код кандидата на скрытых тестах моковой задачи.
-        Эталонное решение возвращается, когда все тесты пройдены
-        или попытки закончились.
+        Запускает код кандидата на скрытых тестах задачи.
+        Для JavaScript это файл node:test внутри изолированного Node.
+        Промисы, замыкания, цикл событий, this и прототипы проверяются утверждениями этого файла.
+        Короткий фрагмент приёма и объяснение механизма возвращаются,
+        когда все тесты пройдены или попытки закончились. Это не готовая программа.
       operationId: checkCodeAttempt
       parameters:
         - name: questionnaireID
@@ -616,14 +621,19 @@ components:
                 type: string
         solution:
           type: object
+          description: |
+            Короткий фрагмент приёма и текстовое объяснение механизма.
+            Это не готовая программа.
           required:
             - code
             - explanation
           properties:
             code:
               type: string
+              description: Направление мысли, без объявления функции и без готового решения.
             explanation:
               type: string
+              description: Как этот механизм решает задачу.
 
     ErrorResponse:
       type: object

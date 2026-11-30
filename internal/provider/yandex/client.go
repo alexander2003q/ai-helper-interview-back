@@ -101,18 +101,19 @@ func NewClient(cfg config.YandexConfig) *Client {
 func (c *Client) Complete(
 	ctx context.Context,
 	messages []chatMessage,
-	questionCount int,
+	maxTokens int,
+	schemaName string,
 	schema json.RawMessage,
 ) (string, error) {
 	payload := chatRequest{
 		Model:       c.modelURI,
 		Messages:    messages,
 		Temperature: temperature,
-		MaxTokens:   completionTokens(questionCount),
+		MaxTokens:   maxTokens,
 		ResponseFormat: responseFormat{
 			Type: "json_schema",
 			JSONSchema: jsonSchemaFormat{
-				Name:   theorySchemaName,
+				Name:   schemaName,
 				Schema: schema,
 			},
 		},
@@ -178,6 +179,18 @@ func completionTokens(questionCount int) int {
 	tokens := 500 * questionCount
 	if tokens < 1200 {
 		tokens = 1200
+	}
+	if tokens > 8000 {
+		tokens = 8000
+	}
+
+	return tokens
+}
+
+func codeCompletionTokens(taskCount int) int {
+	tokens := 1600 * taskCount
+	if tokens < 3500 {
+		tokens = 3500
 	}
 	if tokens > 8000 {
 		tokens = 8000

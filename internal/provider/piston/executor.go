@@ -2,6 +2,7 @@ package piston
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"ai-helper-interview/backend/internal/domain"
@@ -9,14 +10,14 @@ import (
 )
 
 type Executor struct {
-	client    *Client
-	harnesses map[string]Harness
+	client  *Client
+	runners map[string]Runner
 }
 
 func NewExecutor(client *Client) *Executor {
 	return &Executor{
-		client:    client,
-		harnesses: Harnesses(),
+		client:  client,
+		runners: Runners(),
 	}
 }
 
@@ -24,17 +25,25 @@ func (e *Executor) Execute(
 	ctx context.Context,
 	task domain.CodeTask,
 	code string,
-	test domain.CodeTest,
-) (string, error) {
-	harness, ok := e.harnesses[task.Language]
+) ([]domain.CodeTestResult, error) {
+	runner, ok := e.runners[task.Language]
 	if !ok {
-		return "", fmt.Errorf("%w: language %s is not supported", ports.ErrCodeExecution, task.Language)
+		return nil, fmt.Errorf("%w: language %s is not supported", ports.ErrCodeExecution, task.Language)
 	}
 
-	program, err := harness.Build(task.EntryFunction, code, test.Input)
+	program, err := runner.Build(task, code)
 	if err != nil {
-		return "", &domain.ProgramFailure{Message: err.Error()}
+		return failAll(task, err.Error()), nil
 	}
 
-	return e.client.Run(ctx, program)
+	stdout, err := e.client.Run(ctx, program)
+	if err != nil {
+		var failure *domain.ProgramFailure
+		if errors.As(err, &failure) {
+			return failAll(task, failure.Message), nil
+		}
+		return nil, err
+	}
+
+	return parseSuiteReport(task, stdout)
 }

@@ -9,7 +9,7 @@ import (
 	"ai-helper-interview/backend/internal/ports"
 )
 
-func TestCheckCodeAttemptComparesJSON(t *testing.T) {
+func TestCheckCodeAttemptUsesSuiteReport(t *testing.T) {
 	t.Parallel()
 
 	sessions := &memorySessions{sessions: map[string]domain.TrainingSession{}}
@@ -18,9 +18,9 @@ func TestCheckCodeAttemptComparesJSON(t *testing.T) {
 		Language:      "javascript",
 		EntryFunction: "sum",
 		Tests: []domain.CodeTest{
-			{ID: "sum", Title: "Сумма", Input: `[1, 2]`, Expected: `3`},
+			{ID: "sum", Title: "Сумма"},
 		},
-		Solution: domain.CodeSolution{Code: "return numbers.reduce((a, b) => a + b, 0)", Explanation: "складывает"},
+		Solution: domain.CodeSolution{Code: "reduce с аккумулятором 0", Explanation: "складывает"},
 	}
 	if err := sessions.Save(context.Background(), domain.TrainingSession{
 		ID:              "questionnaire-1",
@@ -31,11 +31,13 @@ func TestCheckCodeAttemptComparesJSON(t *testing.T) {
 		t.Fatalf("save session: %v", err)
 	}
 
-	uc := NewCheckCodeAttempt(sessions, scriptedExecutor{stdout: "3"})
+	uc := NewCheckCodeAttempt(sessions, scriptedExecutor{results: []domain.CodeTestResult{{
+		ID: "sum", Title: "Сумма", Passed: true,
+	}}})
 	attempt, err := uc.Execute(context.Background(), CheckCodeInput{
 		QuestionnaireID: "questionnaire-1",
 		TaskID:          1,
-		Code:            "function sum(numbers) { return 3 }",
+		Code:            "export function sum(numbers) { return 3 }",
 	})
 	if err != nil {
 		t.Fatalf("check code: %v", err)
@@ -53,27 +55,18 @@ func TestCheckCodeAttemptComparesJSON(t *testing.T) {
 		t.Fatalf("save second session: %v", err)
 	}
 
-	failed, err := NewCheckCodeAttempt(sessions, scriptedExecutor{stdout: "0"}).Execute(context.Background(), CheckCodeInput{
+	failed, err := NewCheckCodeAttempt(sessions, scriptedExecutor{results: []domain.CodeTestResult{{
+		ID: "sum", Title: "Сумма", Message: "Проверка не пройдена",
+	}}}).Execute(context.Background(), CheckCodeInput{
 		QuestionnaireID: "questionnaire-2",
 		TaskID:          1,
-		Code:            "function sum(numbers) { return 0 }",
+		Code:            "export function sum(numbers) { return 0 }",
 	})
 	if err != nil {
 		t.Fatalf("check wrong code: %v", err)
 	}
-	if failed.Passed || failed.Solution != nil || failed.Results[0].Message != "Результат не совпал" {
-		t.Fatalf("expected a mismatch without the solution, got %+v", failed)
-	}
-}
-
-func TestJSONEqualIgnoresWhitespace(t *testing.T) {
-	t.Parallel()
-
-	if !jsonEqual(" [1, 2] ", `[1,2]`) {
-		t.Fatal("expected equivalent JSON arrays to match")
-	}
-	if jsonEqual(`[1,2]`, `[2,1]`) {
-		t.Fatal("array order must matter")
+	if failed.Passed || failed.Solution != nil || failed.Results[0].Message != "Проверка не пройдена" {
+		t.Fatalf("expected a failed check without the solution, got %+v", failed)
 	}
 }
 
@@ -95,16 +88,15 @@ func (s *memorySessions) Load(_ context.Context, id string) (domain.TrainingSess
 }
 
 type scriptedExecutor struct {
-	stdout string
+	results []domain.CodeTestResult
 }
 
 func (e scriptedExecutor) Execute(
 	context.Context,
 	domain.CodeTask,
 	string,
-	domain.CodeTest,
-) (string, error) {
-	return e.stdout, nil
+) ([]domain.CodeTestResult, error) {
+	return e.results, nil
 }
 
 var _ ports.TrainingSessionStore = (*memorySessions)(nil)

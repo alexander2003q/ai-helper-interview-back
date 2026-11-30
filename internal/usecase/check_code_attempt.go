@@ -2,9 +2,7 @@ package usecase
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"reflect"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -73,17 +71,19 @@ func (uc *CheckCodeAttempt) Execute(
 		return domain.CodeAttempt{}, domain.ErrAttemptsExhausted
 	}
 
-	results := make([]domain.CodeTestResult, 0, len(task.Task.Tests))
+	results, err := uc.executor.Execute(ctx, task.Task, input.Code)
+	if err != nil {
+		return domain.CodeAttempt{}, err
+	}
+	if len(results) != len(task.Task.Tests) {
+		return domain.CodeAttempt{}, fmt.Errorf("%w: incomplete test report", ports.ErrCodeExecution)
+	}
+
 	passed := true
-	for _, test := range task.Task.Tests {
-		result, err := uc.runTest(ctx, task.Task, input.Code, test)
-		if err != nil {
-			return domain.CodeAttempt{}, err
-		}
+	for _, result := range results {
 		if !result.Passed {
 			passed = false
 		}
-		results = append(results, result)
 	}
 
 	task.AttemptsUsed++
@@ -105,42 +105,4 @@ func (uc *CheckCodeAttempt) Execute(
 	}
 
 	return attempt, nil
-}
-
-func (uc *CheckCodeAttempt) runTest(
-	ctx context.Context,
-	task domain.CodeTask,
-	code string,
-	test domain.CodeTest,
-) (domain.CodeTestResult, error) {
-	result := domain.CodeTestResult{ID: test.ID, Title: test.Title}
-	actual, err := uc.executor.Execute(ctx, task, code, test)
-	if err != nil {
-		var failure *domain.ProgramFailure
-		if errors.As(err, &failure) {
-			result.Message = failure.Message
-			return result, nil
-		}
-		return domain.CodeTestResult{}, err
-	}
-
-	if jsonEqual(actual, test.Expected) {
-		result.Passed = true
-		return result, nil
-	}
-
-	result.Message = "Результат не совпал"
-	return result, nil
-}
-
-func jsonEqual(actual, expected string) bool {
-	var left, right any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(actual)), &left); err != nil {
-		return false
-	}
-	if err := json.Unmarshal([]byte(expected), &right); err != nil {
-		return false
-	}
-
-	return reflect.DeepEqual(left, right)
 }

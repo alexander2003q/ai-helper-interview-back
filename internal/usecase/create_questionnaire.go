@@ -51,7 +51,7 @@ func (uc *CreateQuestionnaire) Execute(
 		return domain.Questionnaire{}, err
 	}
 
-	codeTasks, err := uc.generateCodeTasks(ctx, input, topics)
+	codeTasks, err := uc.generateCodeTasks(ctx, input, topics, focusTopics)
 	if err != nil {
 		return domain.Questionnaire{}, err
 	}
@@ -117,9 +117,15 @@ func (uc *CreateQuestionnaire) generateCodeTasks(
 	ctx context.Context,
 	input domain.CreateQuestionnaireInput,
 	topics []string,
+	focusTopics []domain.FocusTopicGroup,
 ) ([]domain.CodeTask, error) {
 	if !domain.TrainingRequested(input.Config.Code) {
 		return []domain.CodeTask{}, nil
+	}
+
+	codeTopics, codeFocus, err := domain.CodeCheckScope(topics, focusTopics)
+	if err != nil {
+		return nil, err
 	}
 
 	hintsPerTask := 0
@@ -128,7 +134,8 @@ func (uc *CreateQuestionnaire) generateCodeTasks(
 	}
 
 	codeTasks, err := uc.codeTasks.Generate(ctx, domain.CodeGenerationInput{
-		Topics:       topics,
+		Topics:       codeTopics,
+		FocusTopics:  codeFocus,
 		Vacancy:      strings.TrimSpace(input.Vacancy),
 		Level:        input.Level,
 		Count:        input.Config.Code.Count,

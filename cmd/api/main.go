@@ -27,7 +27,7 @@ func main() {
 	}
 
 	questions := yandex.NewTheoryQuestionGenerator(cfg.Yandex)
-	codeTasks := memory.NewCodeTaskGenerator()
+	codeTasks := yandex.NewCodeTaskGenerator(cfg.Yandex)
 	sessions := memory.NewSessionStore()
 	createQuestionnaire := usecase.NewCreateQuestionnaire(questions, codeTasks, sessions)
 	checkCode := usecase.NewCheckCodeAttempt(

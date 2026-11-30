@@ -43,7 +43,13 @@ func (g *TheoryQuestionGenerator) Generate(
 			return nil, generationError(err)
 		}
 
-		content, err := g.client.Complete(ctx, messages, input.Count, schema)
+		content, err := g.client.Complete(
+			ctx,
+			messages,
+			completionTokens(input.Count),
+			theorySchemaName,
+			schema,
+		)
 		if err != nil {
 			if !isRetryable(err) {
 				return nil, generationError(err)

@@ -33,7 +33,7 @@ func TestLoadYandexConfig(t *testing.T) {
 	if cfg.Yandex.Timeout != 75*time.Second {
 		t.Fatalf("unexpected timeout %s", cfg.Yandex.Timeout)
 	}
-	if cfg.WriteTimeout != 120*time.Second {
+	if cfg.WriteTimeout != 180*time.Second {
 		t.Fatalf("unexpected write timeout %s", cfg.WriteTimeout)
 	}
 	if cfg.Piston.BaseURL != "http://localhost:2000" || cfg.Piston.Timeout != 20*time.Second {

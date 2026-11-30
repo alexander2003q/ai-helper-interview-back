@@ -10,7 +10,7 @@ import (
 var ErrCodeExecution = errors.New("code execution failed")
 
 type CodeExecutor interface {
-	Execute(ctx context.Context, task domain.CodeTask, code string, test domain.CodeTest) (string, error)
+	Execute(ctx context.Context, task domain.CodeTask, code string) ([]domain.CodeTestResult, error)
 }
 
 type TrainingSessionStore interface {

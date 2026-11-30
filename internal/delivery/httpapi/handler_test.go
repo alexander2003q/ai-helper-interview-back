@@ -23,9 +23,9 @@ func TestCreateQuestionnaire(t *testing.T) {
 
 	router := newTestRouter()
 	body := []byte(`{
-      "topics": ["React"],
-      "focusTopics": [{"direction": "React", "topics": ["Хуки", "useEffect"]}],
-      "vacancy": "React, TypeScript",
+      "topics": ["JavaScript"],
+      "focusTopics": [{"direction": "JavaScript", "topics": ["Промисы", "Массивы"]}],
+      "vacancy": "JavaScript, асинхронность",
       "level": "middle",
       "responseFormat": "text",
       "trainingConfig": {
@@ -70,7 +70,7 @@ func TestCreateQuestionnaire(t *testing.T) {
 		t.Fatalf("decode response: %v", err)
 	}
 
-	if payload.Topic != "React" || payload.Level != "Middle" {
+	if payload.Topic != "JavaScript" || payload.Level != "Middle" {
 		t.Fatalf("unexpected questionnaire metadata: %+v", payload)
 	}
 
@@ -108,7 +108,7 @@ func TestCreateQuestionnaireCodeOnly(t *testing.T) {
 
 	router := newTestRouter()
 	body := []byte(`{
-      "topics": ["React"],
+      "topics": ["JavaScript"],
       "level": "junior",
       "responseFormat": "text",
       "trainingConfig": {
@@ -149,6 +149,35 @@ func TestCreateQuestionnaireCodeOnly(t *testing.T) {
 	}
 	if payload.Hints.Enabled || payload.Hints.PerTask != 0 || len(payload.Tasks[0].Hints) != 0 {
 		t.Fatalf("expected hints to be disabled, got %+v", payload)
+	}
+}
+
+func TestCreateQuestionnaireRejectsCodeOutsideJavaScript(t *testing.T) {
+	t.Parallel()
+
+	router := newTestRouter()
+	body := []byte(`{
+      "topics": ["React"],
+      "level": "middle",
+      "responseFormat": "text",
+      "trainingConfig": {
+        "theory": {"enabled": false, "count": 0},
+        "code": {"enabled": true, "count": 1},
+        "hints": {"enabled": false, "perTask": 0},
+        "attemptsPerTask": 1
+      }
+    }`)
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/questionnaires", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusUnprocessableEntity, response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"field":"topics"`) {
+		t.Fatalf("expected topics field, got %s", response.Body.String())
 	}
 }
 
@@ -254,7 +283,7 @@ func TestCreateQuestionnaireHidesCodeSolution(t *testing.T) {
 
 	router := newTestRouter()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/questionnaires", bytes.NewReader([]byte(`{
-      "topics": ["React"],
+      "topics": ["JavaScript"],
       "level": "junior",
       "responseFormat": "text",
       "trainingConfig": {
@@ -297,7 +326,7 @@ func createCodeQuestionnaire(t *testing.T, router http.Handler) createdCodeTask 
 	t.Helper()
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/questionnaires", bytes.NewReader([]byte(`{
-      "topics": ["React"],
+      "topics": ["JavaScript"],
       "level": "middle",
       "responseFormat": "text",
       "trainingConfig": {
@@ -372,14 +401,19 @@ type fakeCodeExecutor struct{}
 
 func (fakeCodeExecutor) Execute(
 	_ context.Context,
-	_ domain.CodeTask,
+	task domain.CodeTask,
 	code string,
-	test domain.CodeTest,
-) (string, error) {
-	if strings.Contains(code, "new Set") || strings.Contains(code, "reduce") {
-		return test.Expected, nil
+) ([]domain.CodeTestResult, error) {
+	passed := strings.Contains(code, "new Set") || strings.Contains(code, "reduce")
+	results := make([]domain.CodeTestResult, 0, len(task.Tests))
+	for _, test := range task.Tests {
+		result := domain.CodeTestResult{ID: test.ID, Title: test.Title, Passed: passed}
+		if !passed {
+			result.Message = "Проверка не пройдена"
+		}
+		results = append(results, result)
 	}
-	return "null", nil
+	return results, nil
 }
 
 func newTestRouter() http.Handler {
