@@ -1,0 +1,718 @@
+openapi: 3.0.3
+info:
+  title: AI Helper Interview API
+  version: 1.0.0
+  description: |
+    API для создания тренировки технического интервью.
+
+    Теоретические вопросы с вариантами a–d и микро-задачи с кодом
+    генерирует Yandex AI Studio одним запросом. Создание возвращает id,
+    готовый опросник забирается отдельным опросом. Если в запросе есть темы направлений,
+    вопросы составляются по ним. Задачи с кодом создаются только для
+    JavaScript: их решение проверяется отдельным запросом через Piston.
+    Вместо готовой программы задача хранит короткий фрагмент приёма
+    и текстовое объяснение механизма. Количество вопросов, задач,
+    подсказок и попыток берётся из запроса. Нужна хотя бы одна
+    включённая секция с ненулевым количеством.
+servers:
+  - url: /
+    description: Backend через Swagger reverse proxy
+tags:
+  - name: Questionnaires
+    description: Создание опросников
+
+paths:
+  /api/v1/questionnaires:
+    post:
+      tags:
+        - Questionnaires
+      summary: Поставить генерацию опросника
+      description: |
+        Проверяет настройки и сразу возвращает id. Вопросы a–d и задачи
+        с кодом запрашиваются у Yandex одним вызовом уже после ответа.
+        В Swagger нажмите Execute, скопируйте id и вызовите
+        `GET /api/v1/questionnaires/{questionnaireID}`, пока status
+        не станет `ready`. Задачи с кодом доступны только для JavaScript.
+      operationId: createQuestionnaire
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateQuestionnaireRequest"
+            examples:
+              javascriptMiddle:
+                summary: JavaScript-разработчик уровня Middle
+                value:
+                  topics:
+                    - JavaScript
+                  focusTopics:
+                    - direction: JavaScript
+                      topics:
+                        - Промисы
+                        - Массивы
+                  vacancy: JavaScript, асинхронность
+                  level: middle
+                  responseFormat: text
+                  trainingConfig:
+                    theory:
+                      enabled: true
+                      count: 8
+                    code:
+                      enabled: true
+                      count: 2
+                    hints:
+                      enabled: true
+                      perTask: 2
+                    attemptsPerTask: 3
+              frontendSenior:
+                summary: Несколько тем уровня Senior
+                value:
+                  topics:
+                    - React
+                    - Frontend
+                    - JavaScript
+                  vacancy: Архитектура SPA, производительность и тестирование
+                  level: senior
+                  responseFormat: text
+                  trainingConfig:
+                    theory:
+                      enabled: true
+                      count: 10
+                    code:
+                      enabled: false
+                      count: 0
+                    hints:
+                      enabled: false
+                      perTask: 0
+                    attemptsPerTask: 3
+      responses:
+        "202":
+          description: Генерация поставлена в очередь
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Generation"
+              example:
+                id: questionnaire-1795219200000000000
+                status: pending
+        "400":
+          description: Тело запроса содержит некорректный JSON или неизвестные поля
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: invalid_json
+                  message: request body contains invalid JSON
+        "405":
+          description: Для ручки разрешён только POST
+          headers:
+            Allow:
+              schema:
+                type: string
+              example: POST
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: method not allowed
+        "415":
+          description: Заголовок Content-Type не равен application/json
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: Content-Type must be application/json
+        "422":
+          description: Данные не прошли бизнес-валидацию
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                noTopics:
+                  summary: Не выбрана тема
+                  value:
+                    error:
+                      code: validation_error
+                      message: must contain from 1 to 3 topics
+                      field: topics
+                nothingRequested:
+                  summary: Не запрошены ни вопросы, ни задачи
+                  value:
+                    error:
+                      code: validation_error
+                      message: at least one question or code task must be requested
+                      field: trainingConfig
+                tooManyQuestions:
+                  summary: Превышено количество вопросов
+                  value:
+                    error:
+                      code: validation_error
+                      message: must not be greater than 20
+                      field: trainingConfig.theory.count
+        "500":
+          description: Непредвиденная ошибка backend
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: internal_error
+                  message: internal server error
+
+  /api/v1/questionnaires/{questionnaireID}:
+    get:
+      tags:
+        - Questionnaires
+      summary: Получить статус генерации
+      description: |
+        Короткий запрос для опроса. Пока Yandex собирает опросник,
+        status равен pending. ready содержит весь опросник.
+        failed значит, что генерация не удалась и её можно запустить снова.
+      operationId: getQuestionnaireGeneration
+      parameters:
+        - name: questionnaireID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Текущее состояние генерации
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Generation"
+              examples:
+                pending:
+                  summary: Генерация ещё идёт
+                  value:
+                    id: questionnaire-1795219200000000000
+                    status: pending
+                ready:
+                  summary: Опросник готов
+                  value:
+                    id: questionnaire-1795219200000000000
+                    status: ready
+                    questionnaire:
+                      id: questionnaire-1795219200000000000
+                      topic: JavaScript
+                      topics:
+                        - JavaScript
+                      level: Middle
+                      responseFormat: text
+                      total: 1
+                      attemptsPerTask: 3
+                      hints:
+                        enabled: true
+                        perTask: 2
+                      tasks:
+                        - kind: question
+                          id: 1
+                          type: Теоретический вопрос
+                          prompt: Когда промис попадает в очередь микрозадач?
+                          answers:
+                            - id: a
+                              text: Сразу после вызова
+                            - id: b
+                              text: После текущего стека вызовов
+                            - id: c
+                              text: Вместе с таймерами
+                            - id: d
+                              text: До синхронного кода
+                          correctAnswerId: b
+                          explanation: Реакция на промис выполняется как микрозадача после текущего стека.
+                failed:
+                  summary: Генерация не удалась
+                  value:
+                    id: questionnaire-1795219200000000000
+                    status: failed
+        "404":
+          description: Опросник не найден или его сессия истекла
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: not_found
+                  message: questionnaire not found
+
+  /api/v1/questionnaires/{questionnaireID}/tasks/{taskID}/attempts:
+    post:
+      tags:
+        - Questionnaires
+      summary: Проверить решение задачи с кодом
+      description: |
+        Запускает код кандидата на скрытых тестах задачи.
+        Для JavaScript это файл node:test внутри изолированного Node.
+        Промисы, замыкания, цикл событий, this и прототипы проверяются утверждениями этого файла.
+        Короткий фрагмент приёма и объяснение механизма возвращаются,
+        когда все тесты пройдены или попытки закончились. Это не готовая программа.
+      operationId: checkCodeAttempt
+      parameters:
+        - name: questionnaireID
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: taskID
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckCodeRequest"
+      responses:
+        "200":
+          description: Результат прогона
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeAttempt"
+        "404":
+          description: Сессия или задача не найдены
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Попытки закончились
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Пустой код
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Среда выполнения недоступна
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    CreateQuestionnaireRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - topics
+        - level
+        - responseFormat
+        - trainingConfig
+      properties:
+        topics:
+          type: array
+          description: От одного до трёх направлений интервью.
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+          example:
+            - React
+        focusTopics:
+          type: array
+          description: |
+            Необязательные темы внутри выбранных направлений.
+            Если список пуст или поле опущено, вопросы покрывают направления целиком.
+            direction должен совпадать с одним из topics.
+          maxItems: 3
+          items:
+            $ref: "#/components/schemas/FocusTopicGroup"
+        vacancy:
+          type: string
+          description: Необязательное описание вакансии или ключевые требования.
+          example: React, TypeScript, REST API
+        level:
+          type: string
+          enum:
+            - junior
+            - middle
+            - senior
+          example: middle
+        responseFormat:
+          type: string
+          enum:
+            - text
+            - voice
+          example: text
+        trainingConfig:
+          $ref: "#/components/schemas/TrainingConfig"
+
+    FocusTopicGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - direction
+        - topics
+      properties:
+        direction:
+          type: string
+          minLength: 1
+          description: Направление из списка topics.
+          example: React
+        topics:
+          type: array
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+          example:
+            - Хуки
+            - useEffect
+
+    TrainingConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - theory
+        - code
+        - hints
+        - attemptsPerTask
+      properties:
+        theory:
+          allOf:
+            - $ref: "#/components/schemas/TrainingPart"
+            - type: object
+              description: Теоретические вопросы. Учитываются, когда секция включена и count больше нуля.
+              properties:
+                count:
+                  type: integer
+                  maximum: 20
+        code:
+          allOf:
+            - $ref: "#/components/schemas/TrainingPart"
+            - type: object
+              description: Микро-задачи с кодом. Учитываются, когда секция включена и count больше нуля.
+              properties:
+                count:
+                  type: integer
+                  maximum: 10
+        hints:
+          $ref: "#/components/schemas/HintsConfig"
+        attemptsPerTask:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 3
+
+    TrainingPart:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+        - count
+      properties:
+        enabled:
+          type: boolean
+          example: true
+        count:
+          type: integer
+          minimum: 0
+          example: 8
+
+    HintsConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+        - perTask
+      properties:
+        enabled:
+          type: boolean
+          example: true
+        perTask:
+          type: integer
+          minimum: 0
+          maximum: 3
+          example: 2
+
+    Generation:
+      type: object
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - ready
+            - failed
+        questionnaire:
+          $ref: "#/components/schemas/Questionnaire"
+
+    Questionnaire:
+      type: object
+      required:
+        - id
+        - topic
+        - topics
+        - level
+        - responseFormat
+        - total
+        - attemptsPerTask
+        - hints
+        - tasks
+      properties:
+        id:
+          type: string
+        topic:
+          type: string
+        topics:
+          type: array
+          items:
+            type: string
+        level:
+          type: string
+          enum:
+            - Junior
+            - Middle
+            - Senior
+        responseFormat:
+          type: string
+          enum:
+            - text
+            - voice
+        total:
+          type: integer
+          minimum: 1
+        attemptsPerTask:
+          type: integer
+          minimum: 1
+          maximum: 5
+        hints:
+          $ref: "#/components/schemas/HintsConfig"
+        tasks:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/Question"
+              - $ref: "#/components/schemas/CodeTask"
+
+    Question:
+      type: object
+      required:
+        - kind
+        - id
+        - type
+        - prompt
+        - answers
+        - correctAnswerId
+        - explanation
+      properties:
+        kind:
+          type: string
+          enum:
+            - question
+        id:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          example: Теоретический вопрос
+        prompt:
+          type: string
+        answers:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            $ref: "#/components/schemas/Answer"
+        correctAnswerId:
+          type: string
+          enum:
+            - a
+            - b
+            - c
+            - d
+        explanation:
+          type: string
+
+    Answer:
+      type: object
+      required:
+        - id
+        - text
+      properties:
+        id:
+          type: string
+          enum:
+            - a
+            - b
+            - c
+            - d
+        text:
+          type: string
+
+    CodeTask:
+      type: object
+      required:
+        - kind
+        - id
+        - type
+        - title
+        - description
+        - language
+        - fileName
+        - starterCode
+        - examples
+        - tests
+        - hints
+      properties:
+        kind:
+          type: string
+          enum:
+            - code
+        id:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          example: Микро-задача с кодом
+        title:
+          type: string
+        description:
+          type: string
+        language:
+          type: string
+          enum:
+            - javascript
+            - typescript
+        fileName:
+          type: string
+        starterCode:
+          type: string
+        examples:
+          type: array
+          items:
+            type: object
+            required:
+              - input
+              - output
+            properties:
+              input:
+                type: string
+              output:
+                type: string
+        tests:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - title
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+        hints:
+          type: array
+          items:
+            type: string
+
+    CheckCodeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32000
+
+    CodeAttempt:
+      type: object
+      required:
+        - passed
+        - attempt
+        - attemptsLeft
+        - results
+      properties:
+        passed:
+          type: boolean
+        attempt:
+          type: integer
+          minimum: 1
+        attemptsLeft:
+          type: integer
+          minimum: 0
+        results:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - title
+              - passed
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              passed:
+                type: boolean
+              message:
+                type: string
+        solution:
+          type: object
+          description: |
+            Короткий фрагмент приёма и текстовое объяснение механизма.
+            Это не готовая программа.
+          required:
+            - code
+            - explanation
+          properties:
+            code:
+              type: string
+              description: Направление мысли, без объявления функции и без готового решения.
+            explanation:
+              type: string
+              description: Как этот механизм решает задачу.
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            field:
+              type: string
+              description: Поле запроса, в котором обнаружена ошибка валидации.
