@@ -50,7 +50,7 @@ func TestCreateQuestionnaireInputValidate(t *testing.T) {
 		{
 			name: "code count is limited",
 			mutate: func(input *domain.CreateQuestionnaireInput) {
-				input.Config.Code = domain.TrainingPart{Enabled: true, Count: 11}
+				input.Config.Code = domain.TrainingPart{Enabled: true, Count: 2}
 			},
 			wantField: "trainingConfig.code.count",
 		},

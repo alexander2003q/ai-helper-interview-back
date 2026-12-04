@@ -14,9 +14,12 @@ type CodeTaskGenerator struct {
 }
 
 func NewCodeTaskGenerator(cfg config.YandexConfig) *CodeTaskGenerator {
+	configured := cfg.Timeout
+	cfg.Timeout = codeRequestTimeout(10, configured)
+
 	return &CodeTaskGenerator{
 		client:  NewClient(cfg),
-		timeout: cfg.Timeout,
+		timeout: configured,
 	}
 }
 
@@ -24,39 +27,41 @@ func (g *CodeTaskGenerator) Generate(
 	ctx context.Context,
 	input domain.CodeGenerationInput,
 ) ([]domain.CodeTask, error) {
-	ctx, cancel := context.WithTimeout(ctx, g.timeout)
-	defer cancel()
-
-	messages := codeMessages(input)
-	schema := codeTasksSchema(input.Count, input.HintsPerTask)
-	var lastErr error
-
-	for attempt := 1; attempt <= generationAttempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, generationError(err)
-		}
-
-		content, err := g.client.Complete(
-			ctx,
-			messages,
-			codeCompletionTokens(input.Count),
-			codeSchemaName,
-			schema,
-		)
-		if err != nil {
-			if !isRetryable(err) {
-				return nil, generationError(err)
-			}
-			lastErr = err
-			continue
-		}
-
-		tasks, err := parseCodeTasks(content, input.Count, input.HintsPerTask)
-		if err == nil {
-			return tasks, nil
-		}
-		lastErr = err
+	if err := ctx.Err(); err != nil {
+		return nil, generationError(err)
 	}
 
-	return nil, generationError(lastErr)
+	ctx, cancel := context.WithTimeout(ctx, codeRequestTimeout(input.Count, g.timeout))
+	defer cancel()
+
+	content, err := g.client.Complete(
+		ctx,
+		codeMessages(input),
+		codeCompletionTokens(input.Count),
+		codeSchemaName,
+		codeTasksSchema(input.Count, input.HintsPerTask),
+	)
+	if err != nil {
+		return nil, generationError(err)
+	}
+
+	tasks, err := parseCodeTasks(content, input.Count, input.HintsPerTask)
+	if err != nil {
+		return nil, generationError(err)
+	}
+
+	return tasks, nil
+}
+
+func codeRequestTimeout(taskCount int, configured time.Duration) time.Duration {
+	if taskCount < 1 {
+		taskCount = 1
+	}
+
+	needed := time.Duration(taskCount) * 4 * time.Minute
+	if configured > needed {
+		return configured
+	}
+
+	return needed
 }

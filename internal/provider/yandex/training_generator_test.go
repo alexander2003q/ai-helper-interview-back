@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,10 +14,13 @@ import (
 	"ai-helper-interview/backend/internal/domain"
 )
 
-func TestGenerateTrainingUsesOneRequest(t *testing.T) {
+func TestGenerateTrainingUsesSeparateRequests(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32
+	var mu sync.Mutex
+	budgets := map[string]int{}
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 
@@ -26,14 +30,21 @@ func TestGenerateTrainingUsesOneRequest(t *testing.T) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		if request.ResponseFormat.JSONSchema.Name != trainingSchemaName {
-			t.Errorf("unexpected schema %s", request.ResponseFormat.JSONSchema.Name)
-		}
-		if request.MaxTokens != 4700 {
-			t.Errorf("unexpected token budget %d", request.MaxTokens)
-		}
 
-		writeCompletion(w, combinedTrainingJSON())
+		name := request.ResponseFormat.JSONSchema.Name
+		mu.Lock()
+		budgets[name] = request.MaxTokens
+		mu.Unlock()
+
+		switch name {
+		case theorySchemaName:
+			writeCompletion(w, validQuestionsJSON(1))
+		case codeSchemaName:
+			writeCompletion(w, validCodeTasksJSON(0))
+		default:
+			t.Errorf("unexpected schema %s", name)
+			http.Error(w, "bad schema", http.StatusBadRequest)
+		}
 	}))
 	t.Cleanup(server.Close)
 
@@ -56,32 +67,57 @@ func TestGenerateTrainingUsesOneRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate training: %v", err)
 	}
-	if requests.Load() != 1 || len(questions) != 1 || len(tasks) != 1 {
+	if requests.Load() != 2 || len(questions) != 1 || len(tasks) != 1 {
 		t.Fatalf("requests=%d questions=%d tasks=%d", requests.Load(), len(questions), len(tasks))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if budgets[theorySchemaName] != 1200 || budgets[codeSchemaName] != 8000 {
+		t.Fatalf("unexpected budgets: %+v", budgets)
 	}
 }
 
-func combinedTrainingJSON() string {
-	var questions struct {
-		Questions json.RawMessage `json:"questions"`
-	}
-	var tasks struct {
-		Tasks json.RawMessage `json:"tasks"`
-	}
-	if err := json.Unmarshal([]byte(validQuestionsJSON(1)), &questions); err != nil {
-		panic(err)
-	}
-	if err := json.Unmarshal([]byte(validCodeTasksJSON(0)), &tasks); err != nil {
-		panic(err)
-	}
+func TestGenerateTrainingSkipsDisabledCode(t *testing.T) {
+	t.Parallel()
 
-	body, err := json.Marshal(map[string]json.RawMessage{
-		"questions": questions.Questions,
-		"tasks":     tasks.Tasks,
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+
+		var request chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if request.ResponseFormat.JSONSchema.Name != theorySchemaName {
+			t.Errorf("unexpected schema %s", request.ResponseFormat.JSONSchema.Name)
+		}
+
+		writeCompletion(w, validQuestionsJSON(1))
+	}))
+	t.Cleanup(server.Close)
+
+	questions, tasks, err := NewTrainingGenerator(config.YandexConfig{
+		APIKey:   "test-key",
+		FolderID: "folder",
+		Model:    "yandexgpt",
+		BaseURL:  server.URL,
+		Timeout:  2 * time.Second,
+	}).Generate(context.Background(), domain.CreateQuestionnaireInput{
+		Topics:         []string{"React"},
+		Level:          domain.LevelJunior,
+		ResponseFormat: domain.ResponseFormatText,
+		Config: domain.TrainingConfig{
+			Theory:          domain.TrainingPart{Enabled: true, Count: 1},
+			AttemptsPerTask: 1,
+		},
 	})
 	if err != nil {
-		panic(err)
+		t.Fatalf("generate training: %v", err)
 	}
-
-	return string(body)
+	if requests.Load() != 1 || len(questions) != 1 || len(tasks) != 0 {
+		t.Fatalf("requests=%d questions=%d tasks=%d", requests.Load(), len(questions), len(tasks))
+	}
 }

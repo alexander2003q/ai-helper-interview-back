@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ai-helper-interview/backend/internal/domain"
+	jslang "ai-helper-interview/backend/internal/provider/yandex/codelang/javascript"
 )
 
 const theorySystemPrompt = `Ты составляешь теоретические вопросы технического интервью на русском языке.
@@ -73,26 +74,36 @@ func focusTopicsPrompt(directions []string, groups []domain.FocusTopicGroup) str
 	return builder.String()
 }
 
-const codeSystemPrompt = `Ты составляешь микро-задачи с кодом для технического интервью на русском языке.
-У задачи одна экспортируемая функция на JavaScript. Кандидат пишет solution.mjs.
-Скрытая проверка — файл task.test.mjs. Его полный исходник положи в testSource.
-Файл импортирует test из node:test, assert из node:assert/strict и функцию из "./solution.mjs".
-В tests ровно 3 или 4 пункта. id — короткое латинское имя, и первый аргумент test('id') или it('id') в testSource равен этому id. Пробел после скобки допустим.
-Проверки пиши через assert.equal, assert.deepEqual или assert.ok.
-Если тема — промисы или асинхронность, передай функции настоящие промисы с задержкой и дождись результата. Синхронный массив на входе не используй.
-Если тема — замыкания, вызови возвращённую функцию несколько раз и проверь накопленное состояние.
-Если тема — this, вызови функцию через call с отдельным получателем.
-Если тема — прототипы или классы, проверь, что метод лежит на прототипе, а не собственным свойством.
-Если тема — event loop, проверь порядок sync, microtask и timer через queueMicrotask и setTimeout.
-Для массивов и объектов сравни результат обычным assert.
-Другие import запрещены. Нельзя использовать fs, child_process, http, net, process.env, DOM, сеть и React.
-Не составляй задачи про области видимости, модули и сборщик мусора.
-starterCode содержит только export function и комментарий, без return и без решения.
-examples — один публичный пример. input и output — текст JSON, их не исполняй.
-approach — короткий фрагмент приёма на 1–2 строки, без слова function и без return.
-explanation объясняет механизм обычным текстом.
-hints не раскрывают готовое решение.
-Не добавляй текст вне JSON.`
+const codeTaskRules = `Ты составляешь микро-задачи с кодом для технического интервью на русском языке.
+У задачи одна экспортируемая функция. Кандидат пишет её в solution.mjs.
+Скрытые проверки — целый файл task.test.mjs в поле testSource. Отдельного списка тестов нет.
+
+Каждая задача проверяет один навык. Навык — тема из запроса, прочитанная вместе с уровнем и описанием вакансии.
+Описание вакансии задаёт сценарий и данные. Оно не заменяет навык и не превращает задачу в пересказ вакансии.
+Уровень junior проверяет один механизм и понятные края. Middle добавляет менее очевидный край. Senior оставляет один механизм и добавляет ещё одно ограничение. Функция по-прежнему одна.
+Если тем несколько, каждая задача берёт одну из них и не смешивает остальные.
+
+Сначала назови механизм: что обязано произойти во время выполнения, а не только какое значение получится в конце.
+Условие, публичный пример и тесты описывают один и тот же контракт.
+Сначала запиши в description полный контракт: аргументы, успешный результат и каждый край, который потом попадёт в тесты.
+Для каждого края в description сказано, что функция делает: что возвращает, что отклоняет или какую ошибку сообщает.
+Тест не проверяет вход, о котором в description ничего не сказано.
+Публичный пример показывает один обычный случай. Краевые случаи остаются в тексте условия.
+Верное решение проходит каждый тест. Результат примера совпадает с тем, что проверяет соответствующий тест.
+
+Тесты проверяют механизм, а не только конечный результат.
+Минимум два теста не проходит решение, которое возвращает верный результат, не используя этот механизм.
+Остальные тесты проверяют обычный случай, края и публичный пример.
+Входные данные — настоящие значения этого механизма. Заготовка, в которой механизм уже выполнен, не подходит.
+Если навык в том, как получается значение, не ограничивайся сравнением уже готового результата.
+
+Для известных тем приём проверки приходит в сообщении пользователя.
+Если темы там нет, назови механизм сам и так же отсей подделку.
+Не копируй пример файла на другую тему. Пример показывает только форму.`
+
+var javascriptLanguage = jslang.Language()
+
+var codeSystemPrompt = codeTaskRules + "\n\n" + javascriptLanguage.Format + "\n\n" + javascriptLanguage.Quirks
 
 func codeMessages(input domain.CodeGenerationInput) []chatMessage {
 	return []chatMessage{
@@ -113,48 +124,35 @@ func codeUserPrompt(input domain.CodeGenerationInput) string {
 	}
 
 	return fmt.Sprintf(
-		"Составь %d разные микро-задачи с кодом.\nНаправления: %s.\n%s\nУровень: %s.\nОписание вакансии: %s.\n%s\nЯзык условия, подсказок и объяснения: русский.",
+		"Число задач: %d. Каждая проверяет один навык.\nНаправления: %s.\n%s\nУровень: %s.\nОписание вакансии: %s.\n%s\n%s\nЯзык условия, подсказок и объяснения: русский.",
 		input.Count,
 		strings.Join(input.Topics, ", "),
 		codeFocusPrompt(input.Topics, input.FocusTopics),
 		input.Level.DisplayName(),
 		vacancy,
+		javascriptLanguage.SkillChecks(selectedCodeTopics(input.FocusTopics)),
 		hints,
 	)
 }
 
-func trainingMessages(
-	input domain.CreateQuestionnaireInput,
-	codeInput domain.CodeGenerationInput,
-) []chatMessage {
-	theory := domain.TrainingRequested(input.Config.Theory)
-	code := domain.TrainingRequested(input.Config.Code)
-	theoryInput := domain.TheoryGenerationInput{
-		Topics:      input.Topics,
-		FocusTopics: input.FocusTopics,
-		Vacancy:     input.Vacancy,
-		Level:       input.Level,
-		Count:       input.Config.Theory.Count,
-	}
-
-	switch {
-	case theory && !code:
-		return theoryMessages(theoryInput)
-	case code && !theory:
-		return codeMessages(codeInput)
-	default:
-		return []chatMessage{
-			{
-				Role: "system",
-				Content: theorySystemPrompt + "\n" + codeSystemPrompt +
-					"\nВерни один JSON с полями questions и tasks. Вопросы остаются вопросами a–d, задачи с кодом лежат только в tasks.",
-			},
-			{
-				Role:    "user",
-				Content: userPrompt(theoryInput) + "\n" + codeUserPrompt(codeInput),
-			},
+func selectedCodeTopics(groups []domain.FocusTopicGroup) []string {
+	selected := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, group := range groups {
+		for _, topic := range group.Topics {
+			topic = strings.TrimSpace(topic)
+			if topic == "" {
+				continue
+			}
+			if _, ok := seen[topic]; ok {
+				continue
+			}
+			seen[topic] = struct{}{}
+			selected = append(selected, topic)
 		}
 	}
+
+	return selected
 }
 
 func codeFocusPrompt(directions []string, groups []domain.FocusTopicGroup) string {

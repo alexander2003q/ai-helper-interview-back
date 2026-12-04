@@ -17,7 +17,7 @@ type CodeTaskGenerator interface {
 	Generate(ctx context.Context, input domain.CodeGenerationInput) ([]domain.CodeTask, error)
 }
 
-// TrainingGenerator asks the model once for the whole questionnaire.
+// TrainingGenerator builds theory questions and code tasks for one questionnaire.
 type TrainingGenerator interface {
 	Generate(ctx context.Context, input domain.CreateQuestionnaireInput) ([]domain.Question, []domain.CodeTask, error)
 }

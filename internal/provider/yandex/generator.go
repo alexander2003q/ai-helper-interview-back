@@ -13,8 +13,6 @@ import (
 	"ai-helper-interview/backend/internal/ports"
 )
 
-const generationAttempts = 2
-
 type TheoryQuestionGenerator struct {
 	client  *Client
 	timeout time.Duration
@@ -31,41 +29,30 @@ func (g *TheoryQuestionGenerator) Generate(
 	ctx context.Context,
 	input domain.TheoryGenerationInput,
 ) ([]domain.Question, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, generationError(err)
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 
-	messages := theoryMessages(input)
-	schema := theoryQuestionsSchema(input.Count)
-	var lastErr error
-
-	for attempt := 1; attempt <= generationAttempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, generationError(err)
-		}
-
-		content, err := g.client.Complete(
-			ctx,
-			messages,
-			completionTokens(input.Count),
-			theorySchemaName,
-			schema,
-		)
-		if err != nil {
-			if !isRetryable(err) {
-				return nil, generationError(err)
-			}
-			lastErr = err
-			continue
-		}
-
-		questions, err := parseQuestions(content, input.Count)
-		if err == nil {
-			return questions, nil
-		}
-		lastErr = err
+	content, err := g.client.Complete(
+		ctx,
+		theoryMessages(input),
+		completionTokens(input.Count),
+		theorySchemaName,
+		theoryQuestionsSchema(input.Count),
+	)
+	if err != nil {
+		return nil, generationError(err)
 	}
 
-	return nil, generationError(lastErr)
+	questions, err := parseQuestions(content, input.Count)
+	if err != nil {
+		return nil, generationError(err)
+	}
+
+	return questions, nil
 }
 
 func generationError(err error) error {

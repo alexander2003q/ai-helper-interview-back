@@ -20,7 +20,7 @@ func TestParseCodeTasksKeepsApproachWithoutProgram(t *testing.T) {
 	if task.Solution.Code != "reduce с аккумулятором 0" || strings.Contains(task.Solution.Code, "return") {
 		t.Fatalf("approach is a complete program: %+v", task.Solution)
 	}
-	if len(task.Tests) != 3 || !strings.Contains(task.TestSource, "node:test") || len(task.Hints) != 2 {
+	if len(task.Tests) != 5 || !strings.Contains(task.TestSource, "node:test") || len(task.Hints) != 2 {
 		t.Fatalf("unexpected tests or hints: %+v", task)
 	}
 	if strings.Contains(task.StarterCode, "return") || !strings.Contains(task.StarterCode, "export function sum") {
@@ -37,6 +37,21 @@ func TestParseCodeTasksRejectsCompleteFunction(t *testing.T) {
 	}
 }
 
+func TestParseCodeTasksKeepsPlainExample(t *testing.T) {
+	t.Parallel()
+
+	raw := strings.Replace(validCodeTasksJSON(0), `"[1, 2, 3]"`, `"sum([1, 2, 3])"`, 1)
+	raw = strings.Replace(raw, `"6"`, `"шесть"`, 1)
+
+	tasks, err := parseCodeTasks(raw, 1, 0)
+	if err != nil {
+		t.Fatalf("parse plain example: %v", err)
+	}
+	if tasks[0].Examples[0].Input != "sum([1, 2, 3])" || tasks[0].Examples[0].Output != "шесть" {
+		t.Fatalf("example was rewritten: %+v", tasks[0].Examples)
+	}
+}
+
 func TestParseCodeTasksRejectsMissingNodeTest(t *testing.T) {
 	t.Parallel()
 
@@ -49,14 +64,11 @@ func TestParseCodeTasksRejectsMissingNodeTest(t *testing.T) {
 func TestParseCodeTasksUsesNamesFromTheTestFile(t *testing.T) {
 	t.Parallel()
 
-	raw := strings.Replace(validCodeTasksJSON(0), `"id": "positive"`, `"id": "test1"`, 1)
-	raw = strings.Replace(raw, `"id": "negative"`, `"id": "Test-2"`, 1)
-	raw = strings.Replace(raw, `"title": "Пустой массив"`, `"title": ""`, 1)
-	raw = strings.Replace(raw, "test('empty'", "test(\\n  'empty'", 1)
+	raw := strings.Replace(validCodeTasksJSON(0), "test('empty'", "test(\\n  'empty'", 1)
 
 	tasks, err := parseCodeTasks(raw, 1, 0)
 	if err != nil {
-		t.Fatalf("parse mismatched test names: %v", err)
+		t.Fatalf("parse test names: %v", err)
 	}
 	if tasks[0].Tests[0].ID != "positive" || tasks[0].Tests[1].ID != "negative" || tasks[0].Tests[2].ID != "empty" {
 		t.Fatalf("expected names from the test file, got %+v", tasks[0].Tests)
@@ -90,12 +102,7 @@ func validCodeTasksJSON(hints int) string {
 		"entryFunction": "sum",
 		"starterCode": "export function sum(numbers) {\n  // Напишите решение\n\n}",
 		"examples": [{"input": "[1, 2, 3]", "output": "6"}],
-		"tests": [
-			{"id": "positive", "title": "Положительные числа"},
-			{"id": "negative", "title": "Отрицательные числа"},
-			{"id": "empty", "title": "Пустой массив"}
-		],
-		"testSource": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { sum } from './solution.mjs'\n\ntest('positive', () => { assert.equal(sum([1, 2, 3]), 6) })\ntest('negative', () => { assert.equal(sum([-1, 2]), 1) })\ntest('empty', () => { assert.equal(sum([]), 0) })\n",
+		"testSource": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { sum } from './solution.mjs'\n\ntest('positive', () => { assert.equal(sum([1, 2, 3]), 6) })\ntest('negative', () => { assert.equal(sum([-1, 2]), 1) })\ntest('empty', () => { assert.equal(sum([]), 0) })\ntest('single', () => { assert.equal(sum([4]), 4) })\ntest('zeros', () => { assert.equal(sum([0, 0]), 0) })\n",
 		"hints": ` + hintList + `,
 		"approach": "reduce с аккумулятором 0",
 		"explanation": "Обход складывает числа в аккумулятор. Ноль на старте даёт 0 для пустого массива."

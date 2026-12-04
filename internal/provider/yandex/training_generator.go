@@ -2,32 +2,29 @@ package yandex
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"errors"
+	"sync"
 	"time"
 
 	"ai-helper-interview/backend/internal/config"
 	"ai-helper-interview/backend/internal/domain"
-	"ai-helper-interview/backend/internal/ports"
 )
 
-// TrainingGenerator asks Yandex once for theory questions and code tasks.
-// Each attempt has its own timeout, detached from the browser request.
+// TrainingGenerator asks Yandex separately for theory questions and code tasks.
+// The two calls run at the same time. Neither call is repeated.
 type TrainingGenerator struct {
-	client  *Client
-	timeout time.Duration
+	questions *TheoryQuestionGenerator
+	codeTasks *CodeTaskGenerator
 }
 
 func NewTrainingGenerator(cfg config.YandexConfig) *TrainingGenerator {
-	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = 4 * time.Minute
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 4 * time.Minute
 	}
-	cfg.Timeout = timeout
 
 	return &TrainingGenerator{
-		client:  NewClient(cfg),
-		timeout: timeout,
+		questions: NewTheoryQuestionGenerator(cfg),
+		codeTasks: NewCodeTaskGenerator(cfg),
 	}
 }
 
@@ -35,111 +32,90 @@ func (g *TrainingGenerator) Generate(
 	ctx context.Context,
 	input domain.CreateQuestionnaireInput,
 ) ([]domain.Question, []domain.CodeTask, error) {
-	questionCount := 0
-	if domain.TrainingRequested(input.Config.Theory) {
-		questionCount = input.Config.Theory.Count
+	theory := domain.TrainingRequested(input.Config.Theory)
+	code := domain.TrainingRequested(input.Config.Code)
+
+	var theoryInput domain.TheoryGenerationInput
+	if theory {
+		theoryInput = domain.TheoryGenerationInput{
+			Topics:      input.Topics,
+			FocusTopics: input.FocusTopics,
+			Vacancy:     input.Vacancy,
+			Level:       input.Level,
+			Count:       input.Config.Theory.Count,
+		}
 	}
 
-	taskCount := 0
-	hintsPerTask := 0
 	var codeInput domain.CodeGenerationInput
-	if domain.TrainingRequested(input.Config.Code) {
+	if code {
 		codeTopics, codeFocus, err := domain.CodeCheckScope(input.Topics, input.FocusTopics)
 		if err != nil {
 			return nil, nil, err
 		}
+		hintsPerTask := 0
 		if input.Config.Hints.Enabled {
 			hintsPerTask = input.Config.Hints.PerTask
 		}
-		taskCount = input.Config.Code.Count
 		codeInput = domain.CodeGenerationInput{
 			Topics:       codeTopics,
 			FocusTopics:  codeFocus,
 			Vacancy:      input.Vacancy,
 			Level:        input.Level,
-			Count:        taskCount,
+			Count:        input.Config.Code.Count,
 			HintsPerTask: hintsPerTask,
 		}
 	}
 
-	messages := trainingMessages(input, codeInput)
-	schema := trainingSchema(questionCount, taskCount, hintsPerTask)
-	var lastErr error
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-	for attempt := 1; attempt <= generationAttempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, generationError(err)
-		}
+	var (
+		questions   []domain.Question
+		tasks       []domain.CodeTask
+		questionErr error
+		taskErr     error
+		group       sync.WaitGroup
+	)
 
-		attemptCtx, cancel := context.WithTimeout(ctx, g.timeout)
-		content, err := g.client.Complete(
-			attemptCtx,
-			messages,
-			trainingCompletionTokens(questionCount, taskCount),
-			trainingSchemaName,
-			schema,
-		)
-		cancel()
-		if err != nil {
-			if !isRetryable(err) {
-				return nil, nil, generationError(err)
+	if theory {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			questions, questionErr = g.questions.Generate(ctx, theoryInput)
+			if questionErr != nil {
+				cancel()
 			}
-			lastErr = err
-			continue
-		}
-
-		questions, tasks, err := parseTraining(content, questionCount, taskCount, hintsPerTask)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if questionCount > 0 && len(questions) != questionCount {
-			lastErr = fmt.Errorf("%w: expected %d questions, got %d", ports.ErrQuestionGeneration, questionCount, len(questions))
-			continue
-		}
-		if taskCount > 0 && len(tasks) != taskCount {
-			lastErr = fmt.Errorf("%w: expected %d code tasks, got %d", ports.ErrQuestionGeneration, taskCount, len(tasks))
-			continue
-		}
-
-		return questions, tasks, nil
+		}()
 	}
-
-	return nil, nil, generationError(lastErr)
-}
-
-func parseTraining(raw string, questionCount, taskCount, hintsPerTask int) ([]domain.Question, []domain.CodeTask, error) {
-	var envelope struct {
-		Questions json.RawMessage `json:"questions"`
-		Tasks     json.RawMessage `json:"tasks"`
+	if code {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			tasks, taskErr = g.codeTasks.Generate(ctx, codeInput)
+			if taskErr != nil {
+				cancel()
+			}
+		}()
 	}
-	if err := json.Unmarshal([]byte(unwrapJSON(raw)), &envelope); err != nil {
-		return nil, nil, fmt.Errorf("model response is not valid training JSON: %w", err)
-	}
+	group.Wait()
 
-	var questions []domain.Question
-	if questionCount > 0 {
-		encoded, err := json.Marshal(map[string]json.RawMessage{"questions": envelope.Questions})
-		if err != nil {
-			return nil, nil, err
-		}
-		questions, err = parseQuestions(string(encoded), questionCount)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-
-	var tasks []domain.CodeTask
-	if taskCount > 0 {
-		encoded, err := json.Marshal(map[string]json.RawMessage{"tasks": envelope.Tasks})
-		if err != nil {
-			return nil, nil, err
-		}
-		tasks, err = parseCodeTasks(string(encoded), taskCount, hintsPerTask)
-		if err != nil {
-			return nil, nil, err
-		}
+	if err := firstGenerationError(questionErr, taskErr); err != nil {
+		return nil, nil, err
 	}
 
 	return questions, tasks, nil
+}
+
+func firstGenerationError(questionErr, taskErr error) error {
+	if questionErr != nil && !errors.Is(questionErr, context.Canceled) {
+		return questionErr
+	}
+	if taskErr != nil && !errors.Is(taskErr, context.Canceled) {
+		return taskErr
+	}
+	if questionErr != nil {
+		return questionErr
+	}
+
+	return taskErr
 }

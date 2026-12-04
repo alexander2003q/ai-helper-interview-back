@@ -66,23 +66,6 @@ type apiErrorBody struct {
 	} `json:"error"`
 }
 
-type retryableError struct {
-	err error
-}
-
-func (e *retryableError) Error() string {
-	return e.err.Error()
-}
-
-func (e *retryableError) Unwrap() error {
-	return e.err
-}
-
-func isRetryable(err error) bool {
-	var retryable *retryableError
-	return errors.As(err, &retryable)
-}
-
 func NewClient(cfg config.YandexConfig) *Client {
 	return &Client{
 		httpClient: &http.Client{
@@ -161,15 +144,15 @@ func (c *Client) Complete(
 
 	var completion chatCompletion
 	if err := json.Unmarshal(responseBody, &completion); err != nil {
-		return "", &retryableError{err: errors.New("yandex ai studio returned unexpected JSON")}
+		return "", errors.New("yandex ai studio returned unexpected JSON")
 	}
 	if len(completion.Choices) == 0 {
-		return "", &retryableError{err: errors.New("yandex ai studio returned no choices")}
+		return "", errors.New("yandex ai studio returned no choices")
 	}
 
 	content := strings.TrimSpace(completion.Choices[0].Message.Content)
 	if content == "" {
-		return "", &retryableError{err: errors.New("yandex ai studio returned an empty completion")}
+		return "", errors.New("yandex ai studio returned an empty completion")
 	}
 
 	return content, nil
@@ -187,28 +170,17 @@ func completionTokens(questionCount int) int {
 	return tokens
 }
 
-func trainingCompletionTokens(questionCount, taskCount int) int {
-	tokens := 0
-	if questionCount > 0 {
-		tokens += completionTokens(questionCount)
-	}
-	if taskCount > 0 {
-		tokens += codeCompletionTokens(taskCount)
-	}
-	if tokens > 8000 {
-		tokens = 8000
-	}
-
-	return tokens
-}
-
 func codeCompletionTokens(taskCount int) int {
-	tokens := 1600 * taskCount
-	if tokens < 3500 {
-		tokens = 3500
+	if taskCount < 1 {
+		taskCount = 1
 	}
-	if tokens > 8000 {
-		tokens = 8000
+	if taskCount > 10 {
+		taskCount = 10
+	}
+
+	tokens := 8000 * taskCount
+	if tokens > 30000 {
+		tokens = 30000
 	}
 
 	return tokens

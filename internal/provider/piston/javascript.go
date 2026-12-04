@@ -36,6 +36,7 @@ import { run } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const tests = []
+const stderr = []
 let crash = ''
 
 function text(error) {
@@ -52,12 +53,22 @@ function safe(message) {
   return message
 }
 
+function fileError() {
+  for (const line of stderr) {
+    const message = String(line).trim()
+    if (/SyntaxError|ReferenceError|TypeError|Error:/.test(message)) {
+      return safe(message.slice(0, 180))
+    }
+  }
+  return ''
+}
+
 function record(event, passed) {
   const details = event.details || {}
   const name = event.name || ''
   if (details.type === 'suite' || name === '' || name.endsWith('task.test.mjs')) {
     if (!passed) {
-      crash = name.endsWith('task.test.mjs') ? 'Проверка не запустилась' : safe(text(details.error))
+      crash = fileError() || 'Проверка не запустилась'
     }
     return
   }
@@ -73,6 +84,12 @@ const stream = run({
 })
 stream.on('test:pass', (event) => record(event, true))
 stream.on('test:fail', (event) => record(event, false))
+stream.on('test:stderr', (event) => {
+  const message = String(event.message || '').trim()
+  if (message) {
+    stderr.push(message)
+  }
+})
 
 process.on('beforeExit', () => {
   fs.writeSync(1, JSON.stringify({ tests, message: crash }))

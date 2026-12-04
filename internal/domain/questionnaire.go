@@ -170,10 +170,10 @@ func (i CreateQuestionnaireInput) Validate() error {
 		}
 	}
 
-	if i.Config.Code.Enabled && i.Config.Code.Count > 10 {
+	if i.Config.Code.Enabled && i.Config.Code.Count > 1 {
 		return &ValidationError{
 			Field:   "trainingConfig.code.count",
-			Message: "must not be greater than 10",
+			Message: "must not be greater than 1",
 		}
 	}
 

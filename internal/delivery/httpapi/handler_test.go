@@ -31,7 +31,7 @@ func TestCreateQuestionnaire(t *testing.T) {
       "responseFormat": "text",
       "trainingConfig": {
         "theory": {"enabled": true, "count": 8},
-        "code": {"enabled": true, "count": 2},
+        "code": {"enabled": true, "count": 1},
         "hints": {"enabled": true, "perTask": 2},
         "attemptsPerTask": 3
       }
@@ -88,9 +88,9 @@ func TestCreateQuestionnaire(t *testing.T) {
 		}
 	}
 
-	if payload.Total != 10 || questions != 8 || codeTasks != 2 {
+	if payload.Total != 9 || questions != 8 || codeTasks != 1 {
 		t.Fatalf(
-			"expected 8 questions and 2 code tasks, got total=%d questions=%d code=%d",
+			"expected 8 questions and 1 code task, got total=%d questions=%d code=%d",
 			payload.Total,
 			questions,
 			codeTasks,

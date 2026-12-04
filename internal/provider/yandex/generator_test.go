@@ -96,25 +96,22 @@ func TestGenerateQuestions(t *testing.T) {
 	}
 }
 
-func TestGenerateRetriesInvalidModelResponse(t *testing.T) {
+func TestGenerateDoesNotRetryInvalidModelResponse(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
-			writeCompletion(w, `{"questions":[{"prompt":"Повтор"}]}`)
-			return
-		}
-		writeCompletion(w, validQuestionsJSON(1))
+		requests.Add(1)
+		writeCompletion(w, `{"questions":[{"prompt":"Повтор"}]}`)
 	}))
 	t.Cleanup(server.Close)
 
-	questions, err := newTestGenerator(server.URL).Generate(context.Background(), testInput(1))
-	if err != nil {
-		t.Fatalf("generate questions: %v", err)
+	_, err := newTestGenerator(server.URL).Generate(context.Background(), testInput(1))
+	if !errors.Is(err, ports.ErrQuestionGeneration) {
+		t.Fatalf("expected generation error, got %v", err)
 	}
-	if requests.Load() != 2 || len(questions) != 1 {
-		t.Fatalf("requests=%d questions=%d", requests.Load(), len(questions))
+	if requests.Load() != 1 {
+		t.Fatalf("invalid response was retried %d times", requests.Load())
 	}
 }
 

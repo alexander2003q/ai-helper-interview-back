@@ -12,6 +12,19 @@ import (
 
 const codeTaskType = "Микро-задача с кодом"
 
+const (
+	maxTitleRunes       = 200
+	maxDescriptionRunes = 3000
+	maxEntryRunes       = 80
+	maxStarterRunes     = 1000
+	maxExampleRunes     = 1000
+	maxTestSourceRunes  = 8000
+	maxHintRunes        = 500
+	maxApproachRunes    = 500
+	minExplanationRunes = 20
+	maxExplanationRunes = 2000
+)
+
 var (
 	javascriptEntryName = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 	testCallPattern     = regexp.MustCompile(`(?:^|[^.\w$])(?:test|it)\s*\(\s*(['"\x60])([^'"\x60\r\n]+)`)
@@ -27,7 +40,6 @@ type generatedCodeTask struct {
 	EntryFunction string                 `json:"entryFunction"`
 	StarterCode   string                 `json:"starterCode"`
 	Examples      []generatedCodeExample `json:"examples"`
-	Tests         []generatedCodeTest    `json:"tests"`
 	TestSource    string                 `json:"testSource"`
 	Hints         []string               `json:"hints"`
 	Approach      string                 `json:"approach"`
@@ -37,11 +49,6 @@ type generatedCodeTask struct {
 type generatedCodeExample struct {
 	Input  string `json:"input"`
 	Output string `json:"output"`
-}
-
-type generatedCodeTest struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
 }
 
 func parseCodeTasks(raw string, count, hintsPerTask int) ([]domain.CodeTask, error) {
@@ -93,7 +100,10 @@ func parseCodeTask(task generatedCodeTask, hintsPerTask int) (domain.CodeTask, e
 	if title == "" || description == "" {
 		return domain.CodeTask{}, fmt.Errorf("title or description is empty")
 	}
-	if !javascriptEntryName.MatchString(entry) {
+	if utf8.RuneCountInString(title) > maxTitleRunes || utf8.RuneCountInString(description) > maxDescriptionRunes {
+		return domain.CodeTask{}, fmt.Errorf("title or description is too long")
+	}
+	if utf8.RuneCountInString(entry) > maxEntryRunes || !javascriptEntryName.MatchString(entry) {
 		return domain.CodeTask{}, fmt.Errorf("entry function is invalid")
 	}
 	if !validStarter(starter, entry) {
@@ -102,24 +112,21 @@ func parseCodeTask(task generatedCodeTask, hintsPerTask int) (domain.CodeTask, e
 	if !validApproach(approach) {
 		return domain.CodeTask{}, fmt.Errorf("approach must be a short hint without a complete function")
 	}
-	if utf8.RuneCountInString(explanation) < 20 || utf8.RuneCountInString(explanation) > 600 {
+	if utf8.RuneCountInString(explanation) < minExplanationRunes || utf8.RuneCountInString(explanation) > maxExplanationRunes {
 		return domain.CodeTask{}, fmt.Errorf("explanation length is invalid")
 	}
 	if len(task.Examples) != 1 {
 		return domain.CodeTask{}, fmt.Errorf("expected 1 example, got %d", len(task.Examples))
 	}
-	if len(task.Tests) < 3 || len(task.Tests) > 4 {
-		return domain.CodeTask{}, fmt.Errorf("expected 3 or 4 tests, got %d", len(task.Tests))
-	}
 	if len(task.Hints) != hintsPerTask {
 		return domain.CodeTask{}, fmt.Errorf("expected %d hints, got %d", hintsPerTask, len(task.Hints))
 	}
 
-	exampleInput, err := jsonText(task.Examples[0].Input)
+	exampleInput, err := exampleText(task.Examples[0].Input)
 	if err != nil {
 		return domain.CodeTask{}, fmt.Errorf("example input: %w", err)
 	}
-	exampleOutput, err := jsonText(task.Examples[0].Output)
+	exampleOutput, err := exampleText(task.Examples[0].Output)
 	if err != nil {
 		return domain.CodeTask{}, fmt.Errorf("example output: %w", err)
 	}
@@ -127,7 +134,7 @@ func parseCodeTask(task generatedCodeTask, hintsPerTask int) (domain.CodeTask, e
 	if err := validTestSource(task.TestSource, entry); err != nil {
 		return domain.CodeTask{}, err
 	}
-	tests, err := alignTests(task.TestSource, task.Tests)
+	tests, err := testsFromSource(task.TestSource)
 	if err != nil {
 		return domain.CodeTask{}, err
 	}
@@ -135,7 +142,7 @@ func parseCodeTask(task generatedCodeTask, hintsPerTask int) (domain.CodeTask, e
 	hints := make([]string, 0, len(task.Hints))
 	for _, hint := range task.Hints {
 		text := strings.TrimSpace(hint)
-		if text == "" || utf8.RuneCountInString(text) > 180 {
+		if text == "" || utf8.RuneCountInString(text) > maxHintRunes {
 			return domain.CodeTask{}, fmt.Errorf("hint is empty or too long")
 		}
 		hints = append(hints, text)
@@ -167,7 +174,7 @@ func validStarter(starter, entry string) bool {
 	if strings.Contains(starter, "return") {
 		return false
 	}
-	if utf8.RuneCountInString(starter) > 300 {
+	if utf8.RuneCountInString(starter) > maxStarterRunes {
 		return false
 	}
 
@@ -176,11 +183,17 @@ func validStarter(starter, entry string) bool {
 
 func validTestSource(source, entry string) error {
 	source = strings.TrimSpace(source)
-	if source == "" || utf8.RuneCountInString(source) > 8000 {
+	if source == "" || utf8.RuneCountInString(source) > maxTestSourceRunes {
 		return fmt.Errorf("test source length is invalid")
 	}
-	if !strings.Contains(source, "node:test") || !strings.Contains(source, "node:assert/strict") {
-		return fmt.Errorf("test source must use node:test")
+	if !strings.Contains(source, "import test from 'node:test'") && !strings.Contains(source, `import test from "node:test"`) {
+		return fmt.Errorf("test source must import test from node:test")
+	}
+	if !strings.Contains(source, "import assert from 'node:assert/strict'") && !strings.Contains(source, `import assert from "node:assert/strict"`) {
+		return fmt.Errorf("test source must import assert from node:assert/strict")
+	}
+	if strings.Contains(source, "await") && !strings.Contains(source, "async") {
+		return fmt.Errorf("test source uses await without async")
 	}
 	if !strings.Contains(source, `"./solution.mjs"`) && !strings.Contains(source, `'./solution.mjs'`) {
 		return fmt.Errorf("test source must import ./solution.mjs")
@@ -206,39 +219,20 @@ func validTestSource(source, entry string) error {
 	return nil
 }
 
-func alignTests(source string, listed []generatedCodeTest) ([]domain.CodeTest, error) {
+func testsFromSource(source string) ([]domain.CodeTest, error) {
 	names, err := declaredTestNames(source)
 	if err != nil {
 		return nil, err
 	}
-	if len(names) < 3 || len(names) > 4 {
-		return nil, fmt.Errorf("test source must declare 3 or 4 tests")
-	}
-	if len(names) != len(listed) {
-		return nil, fmt.Errorf("test source declares %d tests, list has %d", len(names), len(listed))
-	}
-
-	if namesMatchList(names, listed) {
-		tests := make([]domain.CodeTest, 0, len(listed))
-		for _, test := range listed {
-			id := strings.TrimSpace(test.ID)
-			title := strings.TrimSpace(test.Title)
-			if title == "" {
-				title = id
-			}
-			tests = append(tests, domain.CodeTest{ID: id, Title: title})
-		}
-		return tests, nil
+	if len(names) < 5 || len(names) > 6 {
+		return nil, fmt.Errorf("test source must declare 5 or 6 tests")
 	}
 
 	tests := make([]domain.CodeTest, 0, len(names))
-	for index, name := range names {
-		title := strings.TrimSpace(listed[index].Title)
-		if title == "" {
-			title = name
-		}
-		tests = append(tests, domain.CodeTest{ID: name, Title: title})
+	for _, name := range names {
+		tests = append(tests, domain.CodeTest{ID: name, Title: name})
 	}
+
 	return tests, nil
 }
 
@@ -264,28 +258,9 @@ func declaredTestNames(source string) ([]string, error) {
 	return names, nil
 }
 
-func namesMatchList(names []string, listed []generatedCodeTest) bool {
-	declared := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		declared[name] = struct{}{}
-	}
-	seen := make(map[string]struct{}, len(listed))
-	for _, test := range listed {
-		id := strings.TrimSpace(test.ID)
-		if _, ok := declared[id]; !ok {
-			return false
-		}
-		if _, ok := seen[id]; ok {
-			return false
-		}
-		seen[id] = struct{}{}
-	}
-	return len(seen) == len(declared)
-}
-
 func validApproach(approach string) bool {
 	length := utf8.RuneCountInString(approach)
-	if length == 0 || length > 160 {
+	if length == 0 || length > maxApproachRunes {
 		return false
 	}
 	if strings.Contains(approach, "function") || strings.Contains(approach, "return") {
@@ -295,10 +270,10 @@ func validApproach(approach string) bool {
 	return true
 }
 
-func jsonText(raw string) (string, error) {
+func exampleText(raw string) (string, error) {
 	text := strings.TrimSpace(raw)
-	if !json.Valid([]byte(text)) {
-		return "", fmt.Errorf("is not JSON")
+	if text == "" || utf8.RuneCountInString(text) > maxExampleRunes {
+		return "", fmt.Errorf("is empty or too long")
 	}
 
 	return text, nil

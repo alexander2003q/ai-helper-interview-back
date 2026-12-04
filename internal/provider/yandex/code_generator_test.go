@@ -29,7 +29,7 @@ func TestGenerateCodeTasks(t *testing.T) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		if request.ResponseFormat.JSONSchema.Name != codeSchemaName || request.MaxTokens != 3500 {
+		if request.ResponseFormat.JSONSchema.Name != codeSchemaName || request.MaxTokens != 8000 {
 			t.Errorf("unexpected generation options: %+v", request.ResponseFormat)
 		}
 
@@ -68,29 +68,87 @@ func TestGenerateCodeTasks(t *testing.T) {
 	}
 }
 
-func TestGenerateCodeTasksRetriesInvalidApproach(t *testing.T) {
+func TestCodeBudgetGrowsWithTaskCount(t *testing.T) {
 	t.Parallel()
 
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
-			writeCompletion(w, `{"tasks":[]}`)
-			return
-		}
-		writeCompletion(w, validCodeTasksJSON(0))
-	}))
-	t.Cleanup(server.Close)
+	if codeCompletionTokens(1) != 8000 || codeCompletionTokens(2) != 16000 || codeCompletionTokens(10) != 30000 {
+		t.Fatalf("token budget: 1=%d 2=%d 10=%d", codeCompletionTokens(1), codeCompletionTokens(2), codeCompletionTokens(10))
+	}
+	if codeRequestTimeout(1, 0) != 4*time.Minute || codeRequestTimeout(2, 0) != 8*time.Minute || codeRequestTimeout(10, 0) != 40*time.Minute {
+		t.Fatalf("timeout: 1=%s 2=%s 10=%s", codeRequestTimeout(1, 0), codeRequestTimeout(2, 0), codeRequestTimeout(10, 0))
+	}
+}
 
-	tasks, err := newTestCodeGenerator(server.URL).Generate(context.Background(), domain.CodeGenerationInput{
+func TestCodePromptChecksOnlyTheSelectedSkill(t *testing.T) {
+	t.Parallel()
+
+	prompt := codeUserPrompt(domain.CodeGenerationInput{
+		Topics: []string{"JavaScript"},
+		FocusTopics: []domain.FocusTopicGroup{{
+			Direction: "JavaScript",
+			Topics:    []string{"Массивы", "Неизвестная тема"},
+		}},
+		Level:   domain.LevelMiddle,
+		Vacancy: "каталог товаров",
+		Count:   1,
+	})
+
+	if !strings.Contains(prompt, "каталог товаров") || !strings.Contains(prompt, "Middle") {
+		t.Fatalf("prompt drops the vacancy or level: %s", prompt)
+	}
+	if !strings.Contains(prompt, "Массивы: Сравни состав") {
+		t.Fatalf("prompt misses the check for the selected topic: %s", prompt)
+	}
+	if !strings.Contains(prompt, "Неизвестная тема: Отдельного приёма нет") {
+		t.Fatalf("prompt misses the fallback for an unknown topic: %s", prompt)
+	}
+	if strings.Contains(prompt, "уже выполненный промис") {
+		t.Fatalf("prompt includes a check for a topic the user did not select: %s", prompt)
+	}
+	if !strings.Contains(codeSystemPrompt, "не используя этот механизм") || !strings.Contains(codeSystemPrompt, "5 или 6") {
+		t.Fatal("system prompt does not require mechanism checks")
+	}
+	if !strings.Contains(codeSystemPrompt, "Тест не проверяет вход, о котором в description ничего не сказано.") {
+		t.Fatal("system prompt allows a test for a case missing from the task text")
+	}
+}
+
+func TestCodePromptIncludesTheCheckCatalogWithoutFocus(t *testing.T) {
+	t.Parallel()
+
+	prompt := codeUserPrompt(domain.CodeGenerationInput{
 		Topics: []string{"JavaScript"},
 		Level:  domain.LevelJunior,
 		Count:  1,
 	})
-	if err != nil {
-		t.Fatalf("generate code tasks: %v", err)
+
+	for _, topic := range []string{"Замыкания", "Промисы", "Массивы", "Event loop"} {
+		if !strings.Contains(prompt, topic+":") {
+			t.Fatalf("catalog misses %s: %s", topic, prompt)
+		}
 	}
-	if requests.Load() != 2 || len(tasks) != 1 {
-		t.Fatalf("requests=%d tasks=%d", requests.Load(), len(tasks))
+}
+
+func TestGenerateCodeTasksDoesNotRetryInvalidApproach(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		writeCompletion(w, `{"tasks":[]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := newTestCodeGenerator(server.URL).Generate(context.Background(), domain.CodeGenerationInput{
+		Topics: []string{"JavaScript"},
+		Level:  domain.LevelJunior,
+		Count:  1,
+	})
+	if !errors.Is(err, ports.ErrQuestionGeneration) {
+		t.Fatalf("expected generation error, got %v", err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("invalid response was retried %d times", requests.Load())
 	}
 }
 

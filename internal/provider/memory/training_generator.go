@@ -9,7 +9,6 @@ import (
 )
 
 // TrainingGenerator builds a questionnaire from the in-memory fixtures.
-// Production uses one Yandex request; tests stay local.
 type TrainingGenerator struct {
 	questions *TheoryQuestionGenerator
 	codeTasks *CodeTaskGenerator
